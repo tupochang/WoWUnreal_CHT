@@ -76,6 +76,7 @@ TMap<FString,bool> WorldOptions = {
     // r740 Experimental (Stefan 23.10, before the release: "Maybe walls is fine but ground needs more work"): the stone relief
     // split in two - stone and brick walls on, ground (WMO floors, streets, sidewalks, terrain cobbles) off until it is reworked.
     {TEXT("stonereliefwalls"),true}, {TEXT("stonereliefground"),false},
+    {TEXT("subtlenormals"),true}, // Procedural subtle Sobel normals derived from diffuse textures on terrain and opaque objects
     {TEXT("extremeweather"),false}, // r495 Experimental: weather may go above 30 % (blizzards, sandstorms, thunderstorms at full strength)
     {TEXT("satelliterecord"),true}, // r295: record Satellite v2 world-map tiles while playing
     {TEXT("headlook"),true}, // r292: your character turns its head towards the target / where the camera looks

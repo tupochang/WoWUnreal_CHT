@@ -19,6 +19,8 @@ public:
     static UMaterial* GetLampGlassMaterial();
     static UMaterial* GetOpaqueWindowLightMaterial();
     static void SetRainWetness(UWorld* World, float Amount);
+    static void SetSubtleNormalStrength(UWorld* World, float Strength);
+    static void UpdateSubtleNormalStrength(UWorld* World);
     /**
      * Create a material instance for a terrain chunk.
      * Loads BLP textures from MPQ, creates alpha map textures,

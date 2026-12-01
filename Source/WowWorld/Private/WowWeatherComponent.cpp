@@ -547,6 +547,7 @@ void UWowWeatherComponent::TickComponent(float DeltaTime,ELevelTick TickType,FAc
     const float WetTarget=RainWetness>.005f ? FMath::Max(SurfaceWetness,RainWetness) : 0.f;
     SurfaceWetness=FMath::FInterpConstantTo(SurfaceWetness,WetTarget,Dt,WetTarget>SurfaceWetness?.02f:.006f);
     FWowTerrainMaterial::SetRainWetness(GetWorld(),SurfaceWetness);
+    FWowTerrainMaterial::UpdateSubtleNormalStrength(GetWorld());
     UpdateParticles(Dt);
     UpdateGroundWater(Dt,WetTarget);
     UpdateStormGusts(Dt);

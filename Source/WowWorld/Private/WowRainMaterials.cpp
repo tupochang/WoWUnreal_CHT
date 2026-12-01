@@ -1,7 +1,9 @@
 #include "WowTerrainMaterial.h"
 #include "WowWeatherComponent.h"
 #include "WowClothMaterial.h"
+#include "WowClientPreferences.h"
 #include "Engine/World.h"
+#include "HAL/IConsoleManager.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialParameterCollectionInstance.h"
@@ -19,14 +21,32 @@
 #include "Misc/PackageName.h"
 #endif
 
+static TAutoConsoleVariable<float> CVarSubtleNormalStrength(
+    TEXT("wow.SubtleNormalStrength"),
+    0.35f,
+    TEXT("Strength of procedural Sobel micro-normals derived from diffuse textures (0 = off, 0.35 = subtle default, up to 1.5)."));
+
 void FWowTerrainMaterial::SetRainWetness(UWorld* World, float Amount)
 {
     static TStrongObjectPtr<UMaterialParameterCollection> Collection(LoadObject<UMaterialParameterCollection>(nullptr,TEXT("/Game/Materials/MPC_WowRain.MPC_WowRain")));
     if (World && Collection.IsValid()) if (auto* Instance=World->GetParameterCollectionInstance(Collection.Get()))
         Instance->SetScalarParameterValue(TEXT("Wetness"),FMath::Clamp(Amount,0.f,1.f));
 }
+void FWowTerrainMaterial::SetSubtleNormalStrength(UWorld* World, float Strength)
+{
+    static TStrongObjectPtr<UMaterialParameterCollection> Collection(LoadObject<UMaterialParameterCollection>(nullptr,TEXT("/Game/Materials/MPC_WowRain.MPC_WowRain")));
+    if (World && Collection.IsValid()) if (auto* Instance=World->GetParameterCollectionInstance(Collection.Get()))
+        Instance->SetScalarParameterValue(TEXT("SubtleNormalStrength"),FMath::Clamp(Strength,0.f,1.5f));
+}
+void FWowTerrainMaterial::UpdateSubtleNormalStrength(UWorld* World)
+{
+    const bool bEnabled = FWowClientPreferences::GetWorldOption(TEXT("subtlenormals"));
+    const float Strength = bEnabled ? FMath::Clamp(CVarSubtleNormalStrength.GetValueOnGameThread(), 0.f, 1.5f) : 0.f;
+    SetSubtleNormalStrength(World, Strength);
+}
 UMaterial* WowGetCobblestonePomMaterial(); // r704: WowCobblestoneMaterial.cpp (built after MPC_WowRain exists)
 void WowPrepareTerrainStoneRelief(UMaterial* Terrain); // r732: WowCobblestoneMaterial.cpp
+void WowPrepareSubtleSurfaceNormals(UMaterial* Material); // Procedural Sobel micro-normals from diffuse textures
 void WowPrepareM2LayeredMaterials(); // r739: WowM2LayeredMaterial.cpp (env-mapped and two-texture M2 passes)
 
 void FWowTerrainMaterial::PrepareRainMaterials()
@@ -42,6 +62,14 @@ void FWowTerrainMaterial::PrepareRainMaterials()
         Collection=NewObject<UMaterialParameterCollection>(Package,TEXT("MPC_WowRain"),RF_Public|RF_Standalone);
         FCollectionScalarParameter Wet; Wet.ParameterName=TEXT("Wetness"); Wet.DefaultValue=0.f;
         Collection->ScalarParameters.Add(Wet); Collection->PostEditChange();
+    }
+    if (!Collection->GetScalarParameterByName(TEXT("SubtleNormalStrength")))
+    {
+        FCollectionScalarParameter NormalStrength;
+        NormalStrength.ParameterName=TEXT("SubtleNormalStrength");
+        NormalStrength.DefaultValue=0.35f;
+        Collection->ScalarParameters.Add(NormalStrength);
+        Collection->PostEditChange();
     }
     auto Save=[](UObject* Asset)
     {
@@ -116,7 +144,10 @@ void FWowTerrainMaterial::PrepareRainMaterials()
         Data->BaseColor.Connect(0,Color); Data->Roughness.Connect(0,Rough); Data->Specular.Connect(0,Spec);
         Material->PostEditChange(); Save(Material);
     }
-    // r732 (Stefan: "Add it all to the cobblestone and bricks"): cobble/brick ground layers get the stone relief too.
+    // r732 (Stefan: "Add it all to the cobblestone and bricks"): cobble/brick ground layers get the stone relief too,
+    // and non-stone ground layers plus opaque buildings/props receive subtle Sobel micro-normals from diffuse textures.
     WowPrepareTerrainStoneRelief(GetBaseMaterial());
+    WowPrepareSubtleSurfaceNormals(GetSimpleOpaqueObjectMaterial(true));
+    WowPrepareSubtleSurfaceNormals(GetSimpleOpaqueObjectMaterial(false));
 #endif
 }

@@ -248,6 +248,20 @@ struct FStone
         if (W.w > 0.001) h += W.w * H(T3, S3, uv, gx, gy, Sg.w);
         return h;
     }
+    float Luma(Texture2D T, SamplerState S, float2 uv, float2 gx, float2 gy)
+    {
+        return dot(Texture2DSampleGrad(T, S, uv, gx, gy).rgb, float3(0.299, 0.587, 0.114));
+    }
+    float AllLuma(float4 LW, Texture2D T0, SamplerState S0, Texture2D T1, SamplerState S1,
+        Texture2D T2, SamplerState S2, Texture2D T3, SamplerState S3, float2 uv, float2 gx, float2 gy)
+    {
+        float l = 0.0;
+        if (LW.x > 0.02) l += LW.x * Luma(T0, S0, uv, gx, gy);
+        if (LW.y > 0.02) l += LW.y * Luma(T1, S1, uv, gx, gy);
+        if (LW.z > 0.02) l += LW.z * Luma(T2, S2, uv, gx, gy);
+        if (LW.w > 0.02) l += LW.w * Luma(T3, S3, uv, gx, gy);
+        return l;
+    }
 };
 float3 N = normalize(Nv);
 Shade = 1.0;
@@ -255,12 +269,15 @@ Shade = 1.0;
 float2 gx = ddx(UV), gy = ddy(UV);
 float3 dpx = ddx(P), dpy = ddy(P);
 // The splat chain is lerp(lerp(lerp(L0, L1, A1), L2, A2), L3, A3): each layer's share of the pixel.
-float4 W = float4((1.0 - A1) * (1.0 - A2) * (1.0 - A3), A1 * (1.0 - A2) * (1.0 - A3), A2 * (1.0 - A3), A3)
-    * saturate(abs(float4(R0, R1, R2, R3)));
+float4 LayerW = float4((1.0 - A1) * (1.0 - A2) * (1.0 - A3), A1 * (1.0 - A2) * (1.0 - A3), A2 * (1.0 - A3), A3);
+float4 W = LayerW * saturate(abs(float4(R0, R1, R2, R3)));
+float StoneWeight = W.x + W.y + W.z + W.w;
 float3 E = normalize(-P); // P is camera-relative
 float facing = dot(E, N);
 float fade = saturate((2500.0 - length(P)) / 1200.0) * saturate((facing - 0.05) / 0.2);
-if (W.x + W.y + W.z + W.w < 0.02 || fade <= 0.0) return N;
+float subtleFade = saturate((3000.0 - length(P)) / 1400.0) * saturate((facing - 0.08) / 0.25);
+float subtleAmt = saturate(SubtleStrength) * subtleFade * saturate(1.0 - StoneWeight);
+if ((StoneWeight < 0.02 || fade <= 0.0) && subtleAmt <= 0.001) return N;
 FStone St;
 St.W = W;
 // r737: the layer's relief value carries the side: +1 the dark side is the gap, -1 the light side (no more guessing).
@@ -268,20 +285,44 @@ St.Sg = float4(R0 < 0.0 ? -1.0 : 1.0, R1 < 0.0 ? -1.0 : 1.0, R2 < 0.0 ? -1.0 : 1
 float3 dp2perp = cross(dpy, N);
 float3 dp1perp = cross(N, dpx);
 float det = dot(dpx, dp2perp);
-det = abs(det) < 1e-8 ? 1e-8 : det;
+if (abs(det) < 1e-8) return N;
 float3 GU = (dp2perp * gx.x + dp1perp * gy.x) / det; // world gradient of u (uv per cm)
 float3 GV = (dp2perp * gx.y + dp1perp * gy.y) / det;
-float e = 1.0 / 512.0;
-float hu = (St.All(T0, T0Sampler, T1, T1Sampler, T2, T2Sampler, T3, T3Sampler, UV + float2(e, 0), gx, gy)
-    - St.All(T0, T0Sampler, T1, T1Sampler, T2, T2Sampler, T3, T3Sampler, UV - float2(e, 0), gx, gy)) / (2.0 * e);
-float hv = (St.All(T0, T0Sampler, T1, T1Sampler, T2, T2Sampler, T3, T3Sampler, UV + float2(0, e), gx, gy)
-    - St.All(T0, T0Sampler, T1, T1Sampler, T2, T2Sampler, T3, T3Sampler, UV - float2(0, e), gx, gy)) / (2.0 * e);
-float h = St.All(T0, T0Sampler, T1, T1Sampler, T2, T2Sampler, T3, T3Sampler, UV, gx, gy);
-float depth = DepthCm * fade;
-float3 slope = depth * (hu * GU + hv * GV);
-// Sand and grout between the stones lie in shadow, like the WMO streets.
-Shade = lerp(1.0, lerp(0.42, 1.0, h), fade);
-return normalize(N - slope * 1.15);
+float3 outN = N;
+if (StoneWeight >= 0.02 && fade > 0.0)
+{
+    float e = 1.0 / 512.0;
+    float hu = (St.All(T0, T0Sampler, T1, T1Sampler, T2, T2Sampler, T3, T3Sampler, UV + float2(e, 0), gx, gy)
+        - St.All(T0, T0Sampler, T1, T1Sampler, T2, T2Sampler, T3, T3Sampler, UV - float2(e, 0), gx, gy)) / (2.0 * e);
+    float hv = (St.All(T0, T0Sampler, T1, T1Sampler, T2, T2Sampler, T3, T3Sampler, UV + float2(0, e), gx, gy)
+        - St.All(T0, T0Sampler, T1, T1Sampler, T2, T2Sampler, T3, T3Sampler, UV - float2(0, e), gx, gy)) / (2.0 * e);
+    float h = St.All(T0, T0Sampler, T1, T1Sampler, T2, T2Sampler, T3, T3Sampler, UV, gx, gy);
+    float depth = DepthCm * fade;
+    float3 slope = depth * (hu * GU + hv * GV);
+    // Sand and grout between the stones lie in shadow, like the WMO streets.
+    Shade = lerp(1.0, lerp(0.42, 1.0, h), fade);
+    outN = normalize(outN - slope * 1.15);
+}
+if (subtleAmt > 0.001)
+{
+    float lenU = length(GU), lenV = length(GV);
+    if (lenU > 1e-6 && lenV > 1e-6)
+    {
+        float3 tu = GU / lenU;
+        float3 tv = GV / lenV;
+        float se = clamp(max(length(gx), length(gy)), 1.0 / 512.0, 1.0 / 64.0);
+        float2 sgx = gx * 1.35, sgy = gy * 1.35;
+        float lL = St.AllLuma(LayerW, T0, T0Sampler, T1, T1Sampler, T2, T2Sampler, T3, T3Sampler, UV + float2(-se, 0.0), sgx, sgy);
+        float lR = St.AllLuma(LayerW, T0, T0Sampler, T1, T1Sampler, T2, T2Sampler, T3, T3Sampler, UV + float2(se, 0.0), sgx, sgy);
+        float lT = St.AllLuma(LayerW, T0, T0Sampler, T1, T1Sampler, T2, T2Sampler, T3, T3Sampler, UV + float2(0.0, -se), sgx, sgy);
+        float lB = St.AllLuma(LayerW, T0, T0Sampler, T1, T1Sampler, T2, T2Sampler, T3, T3Sampler, UV + float2(0.0, se), sgx, sgy);
+        float3 sSlope = ((lR - lL) * tu + (lB - lT) * tv) * (subtleAmt * 0.85);
+        float sLen = length(sSlope);
+        if (sLen > 0.38) sSlope *= (0.38 / sLen);
+        outN = normalize(outN - sSlope);
+    }
+}
+return outN;
 )HLSL");
 
     auto Save = [Terrain]()
@@ -292,16 +333,45 @@ return normalize(N - slope * 1.15);
         if (!UPackage::SavePackage(Package, Terrain, *Filename, Args))
             UE_LOG(LogTemp, Error, TEXT("Terrain stone relief: failed to save %s"), *Package->GetName());
     };
+    auto EnsureSubtleStrengthInput = [Terrain](UMaterialExpressionCustom* Node) -> bool
+    {
+        for (const FCustomInput& ExistingInput : Node->Inputs)
+            if (ExistingInput.InputName == TEXT("SubtleStrength")) return false;
+        auto& Graph = Terrain->GetExpressionCollection();
+        UMaterialExpression* Expr = nullptr;
+        if (UMaterialParameterCollection* Rain = LoadObject<UMaterialParameterCollection>(nullptr, TEXT("/Game/Materials/MPC_WowRain.MPC_WowRain")))
+        {
+            auto* Param = NewObject<UMaterialExpressionCollectionParameter>(Terrain);
+            Param->Collection = Rain;
+            Param->ParameterName = TEXT("SubtleNormalStrength");
+            Param->ParameterId = Rain->GetParameterId(TEXT("SubtleNormalStrength"));
+            Expr = Param;
+        }
+        else
+        {
+            auto* Fallback = NewObject<UMaterialExpressionScalarParameter>(Terrain);
+            Fallback->ParameterName = TEXT("SubtleNormalStrength");
+            Fallback->DefaultValue = 0.35f;
+            Expr = Fallback;
+        }
+        Graph.AddExpression(Expr);
+        FCustomInput Input; Input.InputName = TEXT("SubtleStrength");
+        Input.Input.Connect(0, Expr);
+        Node->Inputs.Add(Input);
+        return true;
+    };
     for (UMaterialExpression* Expression : Terrain->GetExpressions())
         if (auto* Existing = Cast<UMaterialExpressionCustom>(Expression))
             if (Existing->Description == Description)
             {
-                if (!Existing->Code.Equals(Code, ESearchCase::CaseSensitive))
+                const bool bAddedInput = EnsureSubtleStrengthInput(Existing);
+                const bool bChangedCode = !Existing->Code.Equals(Code, ESearchCase::CaseSensitive);
+                if (bAddedInput || bChangedCode)
                 {
                     Existing->Code = Code;
                     Terrain->PostEditChange();
                     Save();
-                    UE_LOG(LogTemp, Log, TEXT("Terrain stone relief: shader code updated in %s"), *Terrain->GetName());
+                    UE_LOG(LogTemp, Log, TEXT("Terrain stone relief + subtle Sobel normals updated in %s"), *Terrain->GetName());
                 }
                 return;
             }
@@ -377,6 +447,7 @@ return normalize(N - slope * 1.15);
     AddInput(TEXT("P"), Pos, 0);
     AddInput(TEXT("Nv"), Normal, 0);
     AddInput(TEXT("DepthCm"), Depth, 0);
+    EnsureSubtleStrengthInput(Node);
     FCustomOutput ShadeOut; ShadeOut.OutputName = TEXT("Shade"); ShadeOut.OutputType = CMOT_Float1;
     Node->AdditionalOutputs.Add(ShadeOut);
     Node->Code = Code;
@@ -410,9 +481,180 @@ return normalize(N - slope * 1.15);
     Terrain->PreEditChange(nullptr);
     Terrain->PostEditChange();
     Save();
-    UE_LOG(LogTemp, Log, TEXT("Terrain stone relief added to %s (shading model lit=%d)"), *Terrain->GetName(),
+    UE_LOG(LogTemp, Log, TEXT("Terrain stone relief + subtle normals added to %s (shading model lit=%d)"), *Terrain->GetName(),
         Terrain->GetShadingModels().IsLit() ? 1 : 0);
 #else
     (void)Terrain;
+#endif
+}
+
+// Adds a subtle 3x3 Sobel luminance-gradient world-space normal node to opaque single-texture materials
+// (plain WMO walls/wood/roofs and opaque M2 objects), driven live by MPC_WowRain.SubtleNormalStrength.
+// Leaves any material that already has an explicit Normal input untouched so future external normal maps
+// can take precedence cleanly. Idempotent on repeated PrepareRainMaterials() runs.
+void WowPrepareSubtleSurfaceNormals(UMaterial* Material)
+{
+#if WITH_EDITOR
+    if (!Material) return;
+    static const TCHAR* Description = TEXT("Subtle surface normals");
+    const FString Code = TEXT(R"HLSL(
+struct FSobel
+{
+    float L(Texture2D T, SamplerState S, float2 uv, float2 gx, float2 gy)
+    {
+        return dot(Texture2DSampleGrad(T, S, uv, gx, gy).rgb, float3(0.299, 0.587, 0.114));
+    }
+};
+float3 N = normalize(Nv);
+// Derivatives first, before any dynamic branch.
+float2 gx = ddx(UV), gy = ddy(UV);
+float3 dpx = ddx(P), dpy = ddy(P);
+float3 E = normalize(-P);
+float facing = dot(E, N);
+float fade = saturate((3000.0 - length(P)) / 1400.0) * saturate((facing - 0.08) / 0.25);
+float s = saturate(Strength) * fade;
+if (s <= 0.001) return N;
+
+float3 dp2perp = cross(dpy, N);
+float3 dp1perp = cross(N, dpx);
+float det = dot(dpx, dp2perp);
+if (abs(det) < 1e-8) return N;
+float3 GU = (dp2perp * gx.x + dp1perp * gy.x) / det;
+float3 GV = (dp2perp * gx.y + dp1perp * gy.y) / det;
+float lenU = length(GU), lenV = length(GV);
+if (lenU < 1e-6 || lenV < 1e-6) return N;
+float3 tu = GU / lenU;
+float3 tv = GV / lenV;
+
+// Mip-stabilized 3x3 Sobel gradient on diffuse luminance.
+float e = clamp(max(length(gx), length(gy)), 1.0 / 512.0, 1.0 / 64.0);
+float2 sgx = gx * 1.35, sgy = gy * 1.35;
+FSobel B;
+float tl = B.L(Tex, TexSampler, UV + float2(-e, -e), sgx, sgy);
+float tc = B.L(Tex, TexSampler, UV + float2(0.0, -e), sgx, sgy);
+float tr = B.L(Tex, TexSampler, UV + float2(e, -e), sgx, sgy);
+float ml = B.L(Tex, TexSampler, UV + float2(-e, 0.0), sgx, sgy);
+float mr = B.L(Tex, TexSampler, UV + float2(e, 0.0), sgx, sgy);
+float bl = B.L(Tex, TexSampler, UV + float2(-e, e), sgx, sgy);
+float bc = B.L(Tex, TexSampler, UV + float2(0.0, e), sgx, sgy);
+float br = B.L(Tex, TexSampler, UV + float2(e, e), sgx, sgy);
+float dhu = ((tr + 2.0 * mr + br) - (tl + 2.0 * ml + bl)) * 0.25;
+float dhv = ((bl + 2.0 * bc + br) - (tl + 2.0 * tc + tr)) * 0.25;
+
+float3 slope = (dhu * tu + dhv * tv) * (s * 0.9);
+float slopeLen = length(slope);
+if (slopeLen > 0.42) slope *= (0.42 / slopeLen);
+return normalize(N - slope);
+)HLSL");
+
+    auto Save = [Material]()
+    {
+        FSavePackageArgs Args; Args.TopLevelFlags = RF_Public | RF_Standalone;
+        UPackage* Package = Material->GetOutermost(); Package->MarkPackageDirty();
+        const FString Filename = FPackageName::LongPackageNameToFilename(Package->GetName(), FPackageName::GetAssetPackageExtension());
+        if (!UPackage::SavePackage(Package, Material, *Filename, Args))
+            UE_LOG(LogTemp, Error, TEXT("Subtle surface normals: failed to save %s"), *Material->GetName());
+    };
+    for (UMaterialExpression* Expression : Material->GetExpressions())
+        if (auto* Existing = Cast<UMaterialExpressionCustom>(Expression))
+            if (Existing->Description == Description)
+            {
+                if (!Existing->Code.Equals(Code, ESearchCase::CaseSensitive))
+                {
+                    Existing->Code = Code;
+                    Material->PostEditChange();
+                    Save();
+                    UE_LOG(LogTemp, Log, TEXT("Subtle surface normals: shader code updated in %s"), *Material->GetName());
+                }
+                return;
+            }
+
+    UMaterialEditorOnlyData* Data = Material->GetEditorOnlyData();
+    if (Data->Normal.Expression)
+    {
+        UE_LOG(LogTemp, Log, TEXT("Subtle surface normals: %s already has a Normal input - skipped"), *Material->GetName());
+        return;
+    }
+
+    UMaterialExpressionTextureSampleParameter2D* DiffuseSampler = nullptr;
+    for (UMaterialExpression* Expression : Material->GetExpressions())
+        if (auto* Sampler = Cast<UMaterialExpressionTextureSampleParameter2D>(Expression))
+            if (Sampler->ParameterName == TEXT("Layer0Texture"))
+            {
+                DiffuseSampler = Sampler;
+                break;
+            }
+    if (!DiffuseSampler)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("Subtle surface normals: %s has no Layer0Texture sampler - skipped"), *Material->GetName());
+        return;
+    }
+
+    auto& Graph = Material->GetExpressionCollection();
+    auto* Tex = NewObject<UMaterialExpressionTextureObjectParameter>(Material);
+    Tex->ParameterName = DiffuseSampler->ParameterName;
+    Tex->Texture = DiffuseSampler->Texture;
+    Tex->SamplerType = DiffuseSampler->SamplerType;
+    Tex->SamplerSource = DiffuseSampler->SamplerSource;
+
+    UMaterialExpression* UV = DiffuseSampler->Coordinates.Expression;
+    int32 UVOutput = DiffuseSampler->Coordinates.OutputIndex;
+    if (!UV)
+    {
+        auto* Coord = NewObject<UMaterialExpressionTextureCoordinate>(Material);
+        Coord->CoordinateIndex = DiffuseSampler->ConstCoordinate;
+        Graph.AddExpression(Coord);
+        UV = Coord; UVOutput = 0;
+    }
+
+    auto* Pos = NewObject<UMaterialExpressionWorldPosition>(Material);
+    Pos->WorldPositionShaderOffset = WPT_CameraRelative;
+    auto* Normal = NewObject<UMaterialExpressionVertexNormalWS>(Material);
+    UMaterialExpression* StrengthExpr = nullptr;
+    if (UMaterialParameterCollection* Rain = LoadObject<UMaterialParameterCollection>(nullptr, TEXT("/Game/Materials/MPC_WowRain.MPC_WowRain")))
+    {
+        auto* Param = NewObject<UMaterialExpressionCollectionParameter>(Material);
+        Param->Collection = Rain;
+        Param->ParameterName = TEXT("SubtleNormalStrength");
+        Param->ParameterId = Rain->GetParameterId(TEXT("SubtleNormalStrength"));
+        StrengthExpr = Param;
+    }
+    else
+    {
+        auto* Fallback = NewObject<UMaterialExpressionScalarParameter>(Material);
+        Fallback->ParameterName = TEXT("SubtleNormalStrength");
+        Fallback->DefaultValue = 0.35f;
+        StrengthExpr = Fallback;
+    }
+
+    auto* Node = NewObject<UMaterialExpressionCustom>(Material);
+    Node->Description = Description;
+    Node->OutputType = CMOT_Float3;
+    Node->Inputs.Empty();
+    auto AddInput = [Node](const TCHAR* InputName, UMaterialExpression* Expression, int32 OutputIndex)
+    {
+        FCustomInput Input; Input.InputName = InputName;
+        Input.Input.Connect(OutputIndex, Expression);
+        Node->Inputs.Add(Input);
+    };
+    AddInput(TEXT("Tex"), Tex, 0);
+    AddInput(TEXT("UV"), UV, UVOutput);
+    AddInput(TEXT("P"), Pos, 0);
+    AddInput(TEXT("Nv"), Normal, 0);
+    AddInput(TEXT("Strength"), StrengthExpr, 0);
+    Node->Code = Code;
+    Node->RebuildOutputs();
+
+    for (UMaterialExpression* X : TArray<UMaterialExpression*>{Tex, Pos, Normal, StrengthExpr, Node})
+        Graph.AddExpression(X);
+
+    Data->Normal.Connect(0, Node);
+    Material->bTangentSpaceNormal = false; // world-space normal output
+    Material->PreEditChange(nullptr);
+    Material->PostEditChange();
+    Save();
+    UE_LOG(LogTemp, Log, TEXT("Subtle surface normals (Sobel) added to %s"), *Material->GetName());
+#else
+    (void)Material;
 #endif
 }

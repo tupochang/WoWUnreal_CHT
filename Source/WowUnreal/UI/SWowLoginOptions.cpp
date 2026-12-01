@@ -1848,6 +1848,12 @@ TSharedRef<SWidget> SWowLoginOptions::BuildExperimentalPage()
                 .OnCheckStateChanged_Lambda([](ECheckBoxState S){FWowClientPreferences::SetWorldOption(TEXT("stonereliefground"), S==ECheckBoxState::Checked);})
                 .ToolTip(WowTip(TEXT("Experimental. Cobbled streets, sidewalks, flagstone and stone floors and cobbled roads get a 3D relief: the gaps between the stones are pressed in. Still rough at the stone edges; off by default. Off: the flat original textures. Restart the game after changing it.")))
                 [SNew(STextBlock).Text(FText::FromString(TEXT("Stone relief on streets and ground (experimental)"))).ColorAndOpacity(LoginOptionsText)]]
+            + SVerticalBox::Slot().AutoHeight().Padding(0,3)
+            [SNew(SWowCheckButton).Style(WowCheckStyle())
+                .IsChecked_Lambda([](){return FWowClientPreferences::GetWorldOption(TEXT("subtlenormals")) ? ECheckBoxState::Checked : ECheckBoxState::Unchecked;})
+                .OnCheckStateChanged_Lambda([](ECheckBoxState S){FWowClientPreferences::SetWorldOption(TEXT("subtlenormals"), S==ECheckBoxState::Checked);})
+                .ToolTip(WowTip(TEXT("Experimental. Computes subtle micro-surface normals in the shader (Sobel luminance gradient) from original diffuse textures on terrain and opaque buildings/objects. Tune strength via wow.SubtleNormalStrength. Applies immediately.")))
+                [SNew(STextBlock).Text(FText::FromString(TEXT("Subtle surface normals from textures (Sobel, experimental)"))).ColorAndOpacity(LoginOptionsText)]]
             + SVerticalBox::Slot().AutoHeight().Padding(0,10,0,3)
             [SNew(STextBlock).Text_Lambda([](){return FText::FromString(FString::Printf(TEXT("Moon size: %.0f%%"), FWowClientPreferences::GetMoonScale()*100.0f));}).ColorAndOpacity(LoginOptionsText)]
             + SVerticalBox::Slot().AutoHeight().Padding(0,3)
