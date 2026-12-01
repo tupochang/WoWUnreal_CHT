@@ -7,6 +7,7 @@ public class WowUnrealEditorTarget : TargetRules
         Type = TargetType.Editor;
         DefaultBuildSettings = BuildSettingsVersion.V7;
         IncludeOrderVersion = EngineIncludeOrderVersion.Unreal5_7;
+        bUseUnityBuild = false;
         ExtraModuleNames.AddRange(new string[] { "WowUnreal", "WowData", "WowAssets", "WowWorld", "WowUI", "WowNetwork", "WowClient" });
     }
 }

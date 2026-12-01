@@ -2306,8 +2306,9 @@ AActor* FWowCharacterBuilder::SpawnM2Actor(UWorld* World, FMpqManager* Mpq, FWow
                 }
                 if (Imported.IsEmpty())
                 {
-                    UE_LOG(LogWowCharacter, Warning, TEXT("Animation %d could not be imported for %s (tracks=%d)"), Id, *ModelPath,
-                        M2Data->AnimationTracks.FilterByPredicate([BaseId](const FM2AnimationData& Clip) { return Clip.AnimationId == BaseId; }).Num());
+                    const int32 MatchingTracks = M2Data->AnimationTracks.FilterByPredicate(
+                        [BaseId](const FM2AnimationData& Clip) { return Clip.AnimationId == BaseId; }).Num();
+                    UE_LOG(LogWowCharacter, Warning, TEXT("Animation %d could not be imported for %s (tracks=%d)"), Id, *ModelPath, MatchingTracks);
                     Attempted->Add(Id);
                     { FScopeLock Lock(&CharCacheLock); GMissingCharAnims.FindOrAdd(NormPath).Add(Id); }
                     return nullptr;
