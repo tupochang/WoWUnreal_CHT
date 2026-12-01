@@ -901,8 +901,12 @@ TSharedRef<SWidget> SWowQuestDialog::MakeRichText(const FString& Input, const FL
         static const TCHAR* Classes[] = {TEXT(""),TEXT("Warrior"),TEXT("Paladin"),TEXT("Hunter"),
             TEXT("Rogue"),TEXT("Priest"),TEXT("Death Knight"),TEXT("Shaman"),TEXT("Mage"),
             TEXT("Warlock"),TEXT(""),TEXT("Druid")};
-        if (Character.Class < UE_ARRAY_COUNT(Classes) && *Classes[Character.Class])
-            Source.ReplaceInline(TEXT("$C"), Classes[Character.Class], ESearchCase::IgnoreCase);
+        const FString LocalizedClass = FDbcStore::Get().ClassName(Character.Class);
+        const TCHAR* ClassText = !LocalizedClass.IsEmpty()
+            ? *LocalizedClass
+            : (Character.Class < UE_ARRAY_COUNT(Classes) ? Classes[Character.Class] : TEXT(""));
+        if (*ClassText)
+            Source.ReplaceInline(TEXT("$C"), ClassText, ESearchCase::IgnoreCase);
         if (const auto* Race = FDbcStore::Get().ChrRaces().GetById(Character.Race))
             Source.ReplaceInline(TEXT("$R"), *Race->Name, ESearchCase::IgnoreCase);
         int32 Start = Source.Find(TEXT("$G"), ESearchCase::IgnoreCase);
@@ -922,7 +926,7 @@ TSharedRef<SWidget> SWowQuestDialog::MakeRichText(const FString& Input, const FL
         if (!RegisteredTextStyles.Contains(Name))
         {
             RichTextStyles->Set(Name, FTextBlockStyle()
-                .SetFont(FCoreStyle::GetDefaultFontStyle("Regular", 12))
+                .SetFont(FWowWindowStyle::TitleFont(12))
                 .SetColorAndOpacity(Value)
                 .SetShadowOffset(FVector2D::ZeroVector)
                 .SetShadowColorAndOpacity(FLinearColor(0.0f, 0.0f, 0.0f, 0.85f)));

@@ -51,8 +51,10 @@ FLinearColor ParchmentDone()   { return Srgb(98, 82, 62); }   // completed objec
 constexpr uint16 CMSG_QUESTLOG_REMOVE_QUEST = 0x194;
 constexpr uint16 CMSG_PUSHQUESTTOPARTY = 0x19D;
 
-const TCHAR* RaceName(uint8 Race)
+FString RaceName(uint8 Race)
 {
+    if (const FChrRacesDbcEntry* Entry = FDbcStore::Get().ChrRaces().GetById(Race); Entry && !Entry->Name.IsEmpty())
+        return Entry->Name;
     switch (Race)
     {
     case 1: return TEXT("Human"); case 2: return TEXT("Orc"); case 3: return TEXT("Dwarf");
@@ -61,8 +63,10 @@ const TCHAR* RaceName(uint8 Race)
     case 11: return TEXT("Draenei"); default: return TEXT("adventurer");
     }
 }
-const TCHAR* ClassName(uint8 Class)
+FString ClassName(uint8 Class)
 {
+    const FString Localized = FDbcStore::Get().ClassName(Class);
+    if (!Localized.IsEmpty()) return Localized;
     switch (Class)
     {
     case 1: return TEXT("Warrior"); case 2: return TEXT("Paladin"); case 3: return TEXT("Hunter");

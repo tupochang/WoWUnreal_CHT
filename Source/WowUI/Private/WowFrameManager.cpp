@@ -5620,9 +5620,12 @@ void FWowFrameManager::UpdateCharacterSheet(const FWowPlayerEntity& Player, cons
 		TEXT("Adventurer"), TEXT("Druid")
 	};
 	const uint8 ClassId = Player.GetClassId();
-	const FString ClassName = ClassId < UE_ARRAY_COUNT(ClassNames)
-		? ClassNames[ClassId]
-		: FString::Printf(TEXT("Class %u"), ClassId);
+	const FString LocalizedClass = FDbcStore::Get().ClassName(ClassId);
+	const FString ClassName = !LocalizedClass.IsEmpty()
+		? LocalizedClass
+		: (ClassId < UE_ARRAY_COUNT(ClassNames)
+			? FString(ClassNames[ClassId])
+			: FString::Printf(TEXT("Class %u"), ClassId));
 
 	FString RaceName = TEXT("Human");
 	if (const FChrRacesDbcEntry* Race = FDbcStore::Get().ChrRaces().GetById(Player.GetRaceId());

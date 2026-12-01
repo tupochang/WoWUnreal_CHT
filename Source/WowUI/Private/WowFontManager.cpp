@@ -10,6 +10,121 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogWowFont, Log, All);
 
+namespace
+{
+FCriticalSection GCjkFallbackFontLock;
+FString GCjkFallbackFontPath;
+
+TArray<FString> GetCjkFallbackSearchOrder()
+{
+	const FString RuntimeLocale = WowLocale::Get();
+	const bool bPreferTraditional = RuntimeLocale.Equals(TEXT("zhTW"), ESearchCase::IgnoreCase);
+	return bPreferTraditional
+		? TArray<FString>{TEXT("BLEI00D.TTF"), TEXT("BHEI01B.TTF"), TEXT("BKAI00M.TTF"), TEXT("ZYKAI_T.TTF"), TEXT("ZYHEI.TTF"), TEXT("2002.TTF")}
+		: TArray<FString>{TEXT("ZYKAI_T.TTF"), TEXT("ZYHEI.TTF"), TEXT("ZYKAI_C.TTF"), TEXT("BLEI00D.TTF"), TEXT("BHEI01B.TTF"), TEXT("2002.TTF")};
+}
+}
+
+FString FWowFontManager::GetCjkFallbackFontPath()
+{
+	{
+		FScopeLock Lock(&GCjkFallbackFontLock);
+		if (!GCjkFallbackFontPath.IsEmpty() && IFileManager::Get().FileExists(*GCjkFallbackFontPath))
+		{
+			return GCjkFallbackFontPath;
+		}
+	}
+
+	// On-demand discovery for early UI widgets (Login / Character Select) before UIManager initializes.
+	TArray<FString> SearchDirs;
+	auto AddDir = [&SearchDirs](const FString& Dir)
+	{
+		if (!Dir.IsEmpty() && FPaths::DirectoryExists(Dir))
+		{
+			SearchDirs.AddUnique(Dir);
+		}
+	};
+	AddDir(FPaths::ProjectSavedDir() / TEXT("Fonts"));
+	AddDir(FMpqManager::FindUserRoot(FPaths::ProjectDir()) / TEXT("Fonts"));
+	AddDir(FMpqManager::FindClientRoot(FPaths::ProjectDir()) / TEXT("Fonts"));
+	const FString LastDataPath = FMpqManager::GetLastDataPath();
+	if (!LastDataPath.IsEmpty())
+	{
+		AddDir(FPaths::GetPath(LastDataPath) / TEXT("Fonts"));
+	}
+
+	TMap<FString, FString> Discovered;
+	for (const FString& Dir : SearchDirs)
+	{
+		TArray<FString> Found;
+		IFileManager::Get().FindFiles(Found, *(Dir / TEXT("*.ttf")), true, false);
+		for (const FString& Filename : Found)
+		{
+			const FString Key = Filename.ToUpper();
+			if (!Discovered.Contains(Key))
+			{
+				Discovered.Add(Key, Dir / Filename);
+			}
+		}
+	}
+
+	const TArray<FString> FallbackOrder = GetCjkFallbackSearchOrder();
+	for (const FString& Key : FallbackOrder)
+	{
+		if (const FString* Found = Discovered.Find(Key))
+		{
+			FScopeLock Lock(&GCjkFallbackFontLock);
+			GCjkFallbackFontPath = *Found;
+			UE_LOG(LogWowFont, Log, TEXT("Discovered CJK fallback font on demand: %s"), *GCjkFallbackFontPath);
+			return GCjkFallbackFontPath;
+		}
+	}
+	return FString();
+}
+
+TSharedPtr<const FCompositeFont> FWowFontManager::CreateCompositeFontWithCjkFallback(
+	const FName& TypefaceName, const FString& PrimaryPath, const FString& SecondaryFallbackPath)
+{
+	TSharedPtr<FCompositeFont> Composite = MakeShared<FCompositeFont>(
+		TypefaceName, PrimaryPath, EFontHinting::Default, EFontLoadingPolicy::LazyLoad);
+
+	const FString CjkPath = GetCjkFallbackFontPath();
+	const bool bHasCjk = !CjkPath.IsEmpty()
+		&& !PrimaryPath.Equals(CjkPath, ESearchCase::IgnoreCase)
+		&& IFileManager::Get().FileExists(*CjkPath);
+	const bool bHasSecondary = !SecondaryFallbackPath.IsEmpty()
+		&& !PrimaryPath.Equals(SecondaryFallbackPath, ESearchCase::IgnoreCase)
+		&& IFileManager::Get().FileExists(*SecondaryFallbackPath);
+
+	if (bHasCjk)
+	{
+		// Route CJK/fullwidth/CJK-punctuation ranges explicitly to the CJK font so both Latin-only
+		// primary fonts (FRIZQT__, MORPHEUS) and decorative fonts with secondary fallbacks (SCROLL)
+		// render crisp Chinese/Korean text without disturbing Latin typography.
+		FCompositeSubFont CjkSubFont;
+		CjkSubFont.Typeface.Fonts.Emplace(TypefaceName, CjkPath, EFontHinting::Default, EFontLoadingPolicy::LazyLoad);
+		CjkSubFont.CharacterRanges.Add(FInt32Range::Inclusive(0x2E80, 0x9FFF)); // CJK Radicals, Punctuation, Kana, Ideographs
+		CjkSubFont.CharacterRanges.Add(FInt32Range::Inclusive(0xAC00, 0xD7AF)); // Hangul Syllables
+		CjkSubFont.CharacterRanges.Add(FInt32Range::Inclusive(0xF900, 0xFAFF)); // CJK Compatibility Ideographs
+		CjkSubFont.CharacterRanges.Add(FInt32Range::Inclusive(0xFE30, 0xFE4F)); // CJK Compatibility Forms
+		CjkSubFont.CharacterRanges.Add(FInt32Range::Inclusive(0xFF00, 0xFFEF)); // Halfwidth and Fullwidth Forms
+		Composite->SubTypefaces.Add(MoveTemp(CjkSubFont));
+	}
+
+	if (bHasSecondary)
+	{
+		Composite->FallbackTypeface.Typeface.Fonts.Emplace(
+			TypefaceName, SecondaryFallbackPath, EFontHinting::Default, EFontLoadingPolicy::LazyLoad);
+	}
+	else if (bHasCjk)
+	{
+		Composite->FallbackTypeface.Typeface.Fonts.Emplace(
+			TypefaceName, CjkPath, EFontHinting::Default, EFontLoadingPolicy::LazyLoad);
+	}
+
+	return Composite;
+}
+
 FWowFontManager::FWowFontManager()
 {
 	// Set up the fonts directory in the project's Saved folder
@@ -152,16 +267,16 @@ bool FWowFontManager::Initialize(FMpqManager* Mpq)
 
     // Select a CJK fallback typeface when any CJK font is available (no effect on Latin-only installs).
     CjkFallbackFontPath.Empty();
-    const FString RuntimeLocale = WowLocale::Get();
-    const bool bPreferTraditional = RuntimeLocale.Equals(TEXT("zhTW"), ESearchCase::IgnoreCase);
-    const TArray<FString> FallbackOrder = bPreferTraditional
-        ? TArray<FString>{TEXT("BLEI00D.TTF"), TEXT("BHEI01B.TTF"), TEXT("BKAI00M.TTF"), TEXT("ZYKAI_T.TTF"), TEXT("ZYHEI.TTF"), TEXT("2002.TTF")}
-        : TArray<FString>{TEXT("ZYKAI_T.TTF"), TEXT("ZYHEI.TTF"), TEXT("ZYKAI_C.TTF"), TEXT("BLEI00D.TTF"), TEXT("BHEI01B.TTF"), TEXT("2002.TTF")};
+    const TArray<FString> FallbackOrder = GetCjkFallbackSearchOrder();
     for (const FString& Key : FallbackOrder)
     {
         if (const FString* Found = AvailableFonts.Find(Key))
         {
             CjkFallbackFontPath = *Found;
+            {
+                FScopeLock Lock(&GCjkFallbackFontLock);
+                GCjkFallbackFontPath = CjkFallbackFontPath;
+            }
             UE_LOG(LogWowFont, Log, TEXT("Registered CJK fallback font: %s"), *CjkFallbackFontPath);
             break;
         }
@@ -279,35 +394,11 @@ bool FWowFontManager::ExtractFont(FMpqManager* Mpq, const FString& MpqPath, cons
 
 FSlateFontInfo FWowFontManager::CreateFontFromFile(const FString& FilePath, int32 Size) const
 {
-	// Create a font info using UE5.7's new API
-	FSlateFontInfo FontInfo;
+	const FString FontName = FPaths::GetBaseFilename(FilePath);
+	const FName TypefaceName(*FontName);
+	TSharedPtr<const FCompositeFont> CompositeFont = CreateCompositeFontWithCjkFallback(TypefaceName, FilePath);
 
-	// Set the size first
-	FontInfo.Size = Size;
-
-	// Create a composite font with the TTF file
-	TSharedPtr<FCompositeFont> CompositeFont = MakeShared<FCompositeFont>();
-
-	FTypefaceEntry TypefaceEntry;
-	FString FontName = FPaths::GetBaseFilename(FilePath);
-	TypefaceEntry.Name = FName(*FontName);
-
-	// Create font data from the file path with default hinting and loading policy
-	TypefaceEntry.Font = FFontData(FilePath, EFontHinting::Default, EFontLoadingPolicy::LazyLoad);
-
-	CompositeFont->DefaultTypeface.Fonts.Add(TypefaceEntry);
-
-	// Attach CJK fallback font so Latin-only MPQ fonts (e.g. FRIZQT__.TTF) still render Chinese/Korean glyphs.
-	if (!CjkFallbackFontPath.IsEmpty() && !FilePath.Equals(CjkFallbackFontPath, ESearchCase::IgnoreCase))
-	{
-		FTypefaceEntry FallbackEntry;
-		FallbackEntry.Name = FName(*FPaths::GetBaseFilename(CjkFallbackFontPath));
-		FallbackEntry.Font = FFontData(CjkFallbackFontPath, EFontHinting::Default, EFontLoadingPolicy::LazyLoad);
-		CompositeFont->FallbackTypeface.Typeface.Fonts.Add(FallbackEntry);
-	}
-
-	FontInfo.CompositeFont = CompositeFont;
-	FontInfo.TypefaceFontName = FName(*FontName);
+	FSlateFontInfo FontInfo(CompositeFont, Size, TypefaceName);
 
 	UE_LOG(LogWowFont, Verbose, TEXT("Created font info: %s (size %d) from file: %s"),
 		*FontName, Size, *FilePath);
@@ -410,25 +501,36 @@ void FWowFontManager::RegisterFontMapping(const FString& WowFontName, const FStr
 }
 FSlateFontInfo FWowFontManager::GetScrollFont(int32 Size)
 {
-    const FString Directory=FPaths::ProjectSavedDir()/TEXT("Fonts");
-    const FString Scroll=Directory/TEXT("SCROLL.ttf");
+    const FString Directory = FPaths::ProjectSavedDir() / TEXT("Fonts");
+    const FString Scroll = Directory / TEXT("SCROLL.ttf");
+    const FString CjkPath = GetCjkFallbackFontPath();
     if (!IFileManager::Get().FileExists(*Scroll))
     {
-        const FString Original=Directory/TEXT("MORPHEUS.TTF");
-        if (!IFileManager::Get().FileExists(*Original)) return FCoreStyle::GetDefaultFontStyle("Bold",Size);
-        static TSharedPtr<const FCompositeFont> OriginalFont=MakeShared<FCompositeFont>(
-            FName(TEXT("Heading")),Original,EFontHinting::Default,EFontLoadingPolicy::LazyLoad);
-        return FSlateFontInfo(OriginalFont,Size);
+        const FString Original = Directory / TEXT("MORPHEUS.TTF");
+        const bool bHasOrig = IFileManager::Get().FileExists(*Original);
+        if (!bHasOrig && CjkPath.IsEmpty()) return FCoreStyle::GetDefaultFontStyle("Bold", Size);
+        const FString Primary = bHasOrig ? Original : CjkPath;
+        static FString CachedOrigKey;
+        static TSharedPtr<const FCompositeFont> OriginalFont;
+        const FString Key = Primary + TEXT("|") + CjkPath;
+        if (!OriginalFont.IsValid() || CachedOrigKey != Key)
+        {
+            OriginalFont = CreateCompositeFontWithCjkFallback(FName(TEXT("Heading")), Primary);
+            CachedOrigKey = Key;
+        }
+        return FSlateFontInfo(OriginalFont, Size, FName(TEXT("Heading")));
     }
-    static TSharedPtr<const FCompositeFont> Font=[Directory,Scroll]() {
-        auto Composite=MakeShared<FCompositeFont>(FName(TEXT("Scroll")),Scroll,EFontHinting::Default,EFontLoadingPolicy::LazyLoad);
-        // Scroll has 70 glyphs: use Friz for +, accents and other missing characters.
-        const FString Fallback=Directory/TEXT("FRIZQT__.TTF");
-        if (IFileManager::Get().FileExists(*Fallback))
-            Composite->FallbackTypeface.Typeface.Fonts.Emplace(FName(TEXT("Scroll")),Fallback,EFontHinting::Default,EFontLoadingPolicy::LazyLoad);
-        return Composite;
-    }();
-    return FSlateFontInfo(Font,Size,FName(TEXT("Scroll")));
+    static FString CachedScrollKey;
+    static TSharedPtr<const FCompositeFont> Font;
+    const FString Fallback = Directory / TEXT("FRIZQT__.TTF");
+    const FString Key = Scroll + TEXT("|") + Fallback + TEXT("|") + CjkPath;
+    if (!Font.IsValid() || CachedScrollKey != Key)
+    {
+        // Scroll has 70 glyphs: use Friz for +, accents and other missing characters, plus CJK SubTypeface.
+        Font = CreateCompositeFontWithCjkFallback(FName(TEXT("Scroll")), Scroll, Fallback);
+        CachedScrollKey = Key;
+    }
+    return FSlateFontInfo(Font, Size, FName(TEXT("Scroll")));
 }
 
 void FWowFontManager::RegisterFontStyle(const FString& WowFontName, const FString& InheritsFrom, bool bHasHeight, float Height, const FLinearColor* Color)

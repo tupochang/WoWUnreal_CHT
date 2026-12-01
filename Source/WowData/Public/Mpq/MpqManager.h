@@ -32,6 +32,8 @@ public:
     bool HasHDData() const;
     /** r362: true once any MPQ manager found HD data (Data\HD folder or patch-H*.MPQ); greys out the HD options. */
     static bool AnyHDDataAvailable();
+    /** Most recently initialized WoW Data path, for early UI services (e.g. CJK font discovery) before UIManager starts. */
+    static FString GetLastDataPath();
     /** <client root>/Data: generic overlay above every server's data, also used offline. */
     const FString& GetOverlayDataPath() const { return OverlayDataPath; }
     bool IsInitialized() const { return bInitialized; }

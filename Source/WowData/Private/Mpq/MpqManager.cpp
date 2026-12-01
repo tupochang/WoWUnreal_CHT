@@ -138,6 +138,18 @@ FString FMpqManager::FindUserRoot(const FString& StartDirectory)
     return FPaths::DirectoryExists(UserRoot) ? UserRoot : ClientRoot;
 }
 
+namespace
+{
+FCriticalSection GLastDataPathLock;
+FString GLastDataPath;
+}
+
+FString FMpqManager::GetLastDataPath()
+{
+    FScopeLock Lock(&GLastDataPathLock);
+    return GLastDataPath;
+}
+
 TArray<FString> FMpqManager::GetLooseFileRoots() const
 {
     FScopeLock Lock(&ArchiveLock);
@@ -165,6 +177,10 @@ bool FMpqManager::Initialize(const FString& InDataPath, const TArray<FString>& O
             UE_LOG(LogMpq, Log, TEXT("Using %s/Data as the archive folder"), *DataPath);
             DataPath = DataPath / TEXT("Data");
         }
+    }
+    {
+        FScopeLock PathLock(&GLastDataPathLock);
+        GLastDataPath = DataPath;
     }
     LooseFileRoots.Reset();
     auto AddRoot = [this](const FString& Root)

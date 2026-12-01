@@ -39,9 +39,7 @@ namespace
 {
 FSlateFontInfo CharacterListFont(int32 Size)
 {
-    const FString Path = FPaths::ProjectSavedDir() / TEXT("Fonts/FRIZQT__.TTF");
-    return IFileManager::Get().FileExists(*Path)
-        ? FSlateFontInfo(Path, Size) : FCoreStyle::GetDefaultFontStyle("Regular", Size);
+    return FWowWindowStyle::TitleFont(Size);
 }
 
 UMaterialInterface* MakeCharacterHighlightMaterial(UTexture2D* Texture)

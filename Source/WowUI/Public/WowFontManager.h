@@ -13,6 +13,9 @@ class WOWUI_API FWowFontManager
 {
 public:
     static FSlateFontInfo GetScrollFont(int32 Size);
+    static FString GetCjkFallbackFontPath();
+    static TSharedPtr<const FCompositeFont> CreateCompositeFontWithCjkFallback(
+        const FName& TypefaceName, const FString& PrimaryPath, const FString& SecondaryFallbackPath = FString());
 	FWowFontManager();
 	~FWowFontManager();
 

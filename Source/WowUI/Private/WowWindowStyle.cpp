@@ -1,5 +1,6 @@
 #include "WowWindowStyle.h"
 #include "WowColor.h"
+#include "WowFontManager.h"
 #include "WowFrameManager.h"
 #include "Fonts/CompositeFont.h"
 #include "Engine/Texture2D.h"
@@ -167,10 +168,22 @@ bool FWowWindowStyle::HasTooltipBorder() { return Resources().bHasTooltipBorder;
 FSlateFontInfo FWowWindowStyle::TitleFont(int32 Size)
 {
     const FString Path = FPaths::ProjectSavedDir() / TEXT("Fonts/FRIZQT__.TTF");
-    if (!IFileManager::Get().FileExists(*Path)) return FCoreStyle::GetDefaultFontStyle("Bold",Size);
-    static TSharedPtr<const FCompositeFont> Font = MakeShared<FCompositeFont>(
-        FName(TEXT("WoW")),Path,EFontHinting::Default,EFontLoadingPolicy::LazyLoad);
-    return FSlateFontInfo(Font,Size);
+    const FString CjkPath = FWowFontManager::GetCjkFallbackFontPath();
+    const bool bHasPrimary = IFileManager::Get().FileExists(*Path);
+    if (!bHasPrimary && CjkPath.IsEmpty())
+    {
+        return FCoreStyle::GetDefaultFontStyle("Bold", Size);
+    }
+    const FString Primary = bHasPrimary ? Path : CjkPath;
+    static FString CachedKey;
+    static TSharedPtr<const FCompositeFont> Font;
+    const FString Key = Primary + TEXT("|") + CjkPath;
+    if (!Font.IsValid() || CachedKey != Key)
+    {
+        Font = FWowFontManager::CreateCompositeFontWithCjkFallback(FName(TEXT("WoW")), Primary);
+        CachedKey = Key;
+    }
+    return FSlateFontInfo(Font, Size, FName(TEXT("WoW")));
 }
 
 void SWowWindowFrame::Construct(const SBorder::FArguments& Args)
