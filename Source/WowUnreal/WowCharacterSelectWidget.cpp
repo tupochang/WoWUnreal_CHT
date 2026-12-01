@@ -117,6 +117,10 @@ static const FSlateBrush* WowCharacterFactionEmblem(uint8 Race)
 
 static FString GetRaceName(uint8 Race)
 {
+    if (const FChrRacesDbcEntry* Entry = FDbcStore::Get().ChrRaces().GetById(Race))
+    {
+        if (!Entry->Name.IsEmpty()) return Entry->Name;
+    }
     switch (Race)
     {
     case 1: return TEXT("Human");
@@ -135,6 +139,8 @@ static FString GetRaceName(uint8 Race)
 
 static FString GetClassName(uint8 Class)
 {
+    const FString Localized = FDbcStore::Get().ClassName(Class);
+    if (!Localized.IsEmpty()) return Localized;
     switch (Class)
     {
     case 1: return TEXT("Warrior");

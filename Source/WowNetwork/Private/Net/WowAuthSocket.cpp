@@ -489,14 +489,18 @@ void FWowAuthSocket::HandleRealmList()
         uint8 Flags = Body[Offset++];
         Realm.Flags = Flags;
 
-        // null-terminated name string
-        FString Name;
+        // null-terminated UTF-8 realm name string
+        const int32 NameStart = Offset;
         while (Offset < Body.Num() && Body[Offset] != 0)
         {
-            Name += static_cast<TCHAR>(Body[Offset++]);
+            ++Offset;
         }
-        Offset++; // skip null terminator
-        Realm.Name = Name;
+        const int32 NameLen = Offset - NameStart;
+        if (Offset < Body.Num()) ++Offset; // skip null terminator
+        {
+            FUTF8ToTCHAR NameConv(reinterpret_cast<const ANSICHAR*>(Body.GetData() + NameStart), NameLen);
+            Realm.Name = FString(NameConv.Length(), NameConv.Get());
+        }
 
         // null-terminated address:port string
         FString AddressPort;

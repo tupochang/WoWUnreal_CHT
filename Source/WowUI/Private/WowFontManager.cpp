@@ -1,5 +1,6 @@
 #include "WowFontManager.h"
 #include "Mpq/MpqManager.h"
+#include "WowLocale.h"
 #include "HAL/PlatformFilemanager.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
@@ -102,6 +103,70 @@ bool FWowFontManager::Initialize(FMpqManager* Mpq)
     for (const FString& Filename : LocalFonts)
         AvailableFonts.Add(Filename.ToUpper(), FontsDirectory / Filename);
 
+    // Also discover loose Fonts/ folders from override roots and the WoW client root (read-only),
+    // so CJK fonts such as ZYKai_T.ttf / ZYHei.ttf / bLEI00D.ttf work even when OriginalWotlk335
+    // clears LooseFileRoots during login.
+    TArray<FString> LooseFontDirs;
+    for (const FString& Root : Mpq->GetLooseFileRoots())
+    {
+        const FString Candidate = Root / TEXT("Fonts");
+        if (FPaths::DirectoryExists(Candidate)) LooseFontDirs.AddUnique(Candidate);
+    }
+    const FString DataPath = Mpq->GetDataPath();
+    if (!DataPath.IsEmpty())
+    {
+        const FString ClientFonts = FPaths::GetPath(DataPath) / TEXT("Fonts");
+        if (FPaths::DirectoryExists(ClientFonts)) LooseFontDirs.AddUnique(ClientFonts);
+    }
+    // Lower-priority directories are added only if not already registered from a higher-priority root.
+    for (const FString& Dir : LooseFontDirs)
+    {
+        TArray<FString> Found;
+        IFileManager::Get().FindFiles(Found, *(Dir / TEXT("*.ttf")), true, false);
+        for (const FString& Filename : Found)
+        {
+            const FString Key = Filename.ToUpper();
+            if (!AvailableFonts.Contains(Key))
+            {
+                AvailableFonts.Add(Key, Dir / Filename);
+            }
+        }
+    }
+
+    // Extract optional CJK fonts from MPQs when not already present on disk.
+    static const TCHAR* const OptionalCjkFonts[] = {
+        TEXT("ZYKai_T.TTF"), TEXT("ZYHei.TTF"), TEXT("ZYKai_C.TTF"),
+        TEXT("bLEI00D.TTF"), TEXT("bHEI01B.TTF"), TEXT("bKAI00M.TTF"), TEXT("2002.TTF")
+    };
+    for (const TCHAR* CjkName : OptionalCjkFonts)
+    {
+        const FString Key = FString(CjkName).ToUpper();
+        if (AvailableFonts.Contains(Key)) continue;
+        const FString LocalPath = FontsDirectory / CjkName;
+        if (ExtractFont(Mpq, FString(TEXT("Fonts/")) + CjkName, LocalPath))
+        {
+            AvailableFonts.Add(Key, LocalPath);
+            UE_LOG(LogWowFont, Log, TEXT("Extracted CJK font: Fonts/%s -> %s"), CjkName, *LocalPath);
+        }
+    }
+
+    // Select a CJK fallback typeface when any CJK font is available (no effect on Latin-only installs).
+    CjkFallbackFontPath.Empty();
+    const FString RuntimeLocale = WowLocale::Get();
+    const bool bPreferTraditional = RuntimeLocale.Equals(TEXT("zhTW"), ESearchCase::IgnoreCase);
+    const TArray<FString> FallbackOrder = bPreferTraditional
+        ? TArray<FString>{TEXT("BLEI00D.TTF"), TEXT("BHEI01B.TTF"), TEXT("BKAI00M.TTF"), TEXT("ZYKAI_T.TTF"), TEXT("ZYHEI.TTF"), TEXT("2002.TTF")}
+        : TArray<FString>{TEXT("ZYKAI_T.TTF"), TEXT("ZYHEI.TTF"), TEXT("ZYKAI_C.TTF"), TEXT("BLEI00D.TTF"), TEXT("BHEI01B.TTF"), TEXT("2002.TTF")};
+    for (const FString& Key : FallbackOrder)
+    {
+        if (const FString* Found = AvailableFonts.Find(Key))
+        {
+            CjkFallbackFontPath = *Found;
+            UE_LOG(LogWowFont, Log, TEXT("Registered CJK fallback font: %s"), *CjkFallbackFontPath);
+            break;
+        }
+    }
+
 	if (AvailableFonts.IsEmpty())
 	{
 		UE_LOG(LogWowFont, Error, TEXT("No fonts could be extracted"));
@@ -123,6 +188,7 @@ void FWowFontManager::Shutdown()
 	{
 		FontMappings.Empty();
 		AvailableFonts.Empty();
+		CjkFallbackFontPath.Empty();
 		bInitialized = false;
 		UE_LOG(LogWowFont, Log, TEXT("WoW font manager shutdown"));
 	}
@@ -230,6 +296,15 @@ FSlateFontInfo FWowFontManager::CreateFontFromFile(const FString& FilePath, int3
 	TypefaceEntry.Font = FFontData(FilePath, EFontHinting::Default, EFontLoadingPolicy::LazyLoad);
 
 	CompositeFont->DefaultTypeface.Fonts.Add(TypefaceEntry);
+
+	// Attach CJK fallback font so Latin-only MPQ fonts (e.g. FRIZQT__.TTF) still render Chinese/Korean glyphs.
+	if (!CjkFallbackFontPath.IsEmpty() && !FilePath.Equals(CjkFallbackFontPath, ESearchCase::IgnoreCase))
+	{
+		FTypefaceEntry FallbackEntry;
+		FallbackEntry.Name = FName(*FPaths::GetBaseFilename(CjkFallbackFontPath));
+		FallbackEntry.Font = FFontData(CjkFallbackFontPath, EFontHinting::Default, EFontLoadingPolicy::LazyLoad);
+		CompositeFont->FallbackTypeface.Typeface.Fonts.Add(FallbackEntry);
+	}
 
 	FontInfo.CompositeFont = CompositeFont;
 	FontInfo.TypefaceFontName = FName(*FontName);

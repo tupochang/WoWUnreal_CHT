@@ -833,7 +833,11 @@ static int L_UnitClass(lua_State* L)
             uint8 ClassId = Unit->GetClassId();
             if (ClassId < UE_ARRAY_COUNT(WowClassNames))
             {
-                lua_pushstring(L, WowClassNames[ClassId]);
+                const FString LocalizedClass = FDbcStore::Get().ClassName(ClassId);
+                if (!LocalizedClass.IsEmpty())
+                    lua_pushstring(L, TCHAR_TO_UTF8(*LocalizedClass));
+                else
+                    lua_pushstring(L, WowClassNames[ClassId]);
                 lua_pushstring(L, WowClassTokens[ClassId]);
                 return 2;
             }
@@ -1519,7 +1523,15 @@ static const FClientSpellBook& GetClientSpellBook(lua_State* L)
     Known.Sort();
     if (Connection.Get()==CM && Previous==Known && PreviousIdentity==Identity && Revision==Skills.Revision) return Book;
     Connection=CM; Previous=Known; PreviousIdentity=Identity; Revision=Skills.Revision; Book={};
-    Book.Tabs.Add({TEXT("General"),TEXT("Interface\\Icons\\INV_Misc_Book_09")});
+    FString GeneralTabName = TEXT("General");
+    lua_getglobal(L, "GENERAL");
+    if (lua_isstring(L, -1))
+    {
+        const FString GlobalGeneral = FString(UTF8_TO_TCHAR(lua_tostring(L, -1)));
+        if (!GlobalGeneral.IsEmpty()) GeneralTabName = GlobalGeneral;
+    }
+    lua_pop(L, 1);
+    Book.Tabs.Add({MoveTemp(GeneralTabName),TEXT("Interface\\Icons\\INV_Misc_Book_09")});
     // Category 7 contains class skill trees, plus mounts/companions (separate UI).
     for (const auto& Pair:Skills.GetLines())
     {
@@ -2769,6 +2781,9 @@ static int L_GetBagName(lua_State* L)
     int32 BagId = static_cast<int32>(luaL_checknumber(L, 1));
     if (BagId == 0)
     {
+        lua_getglobal(L, "BACKPACK_TOOLTIP");
+        if (lua_isstring(L, -1)) return 1;
+        lua_pop(L, 1);
         lua_pushstring(L, "Backpack");
         return 1;
     }

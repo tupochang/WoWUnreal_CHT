@@ -61,5 +61,8 @@ private:
 	// Available font paths
 	TMap<FString, FString> AvailableFonts;
 
+	// Optional CJK fallback font path (populated when CJK fonts exist in loose/MPQ Fonts)
+	FString CjkFallbackFontPath;
+
 	bool bInitialized = false;
 };

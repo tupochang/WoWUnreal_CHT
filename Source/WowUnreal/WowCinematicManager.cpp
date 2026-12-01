@@ -73,11 +73,11 @@ bool FWowCinematicManager::PrepareCinematic(FMpqManager* Mpq, EWowExpansion Expa
     FString Filename = GetCinematicFilename(Expansion);
 
     // Locale paths first (most common location)
-    SearchPaths.Add(DataPath / WowLocale::Get() / TEXT("Interface") / TEXT("Cinematics") / Filename);
+    SearchPaths.Add(DataPath / WowLocale::AssetLocale() / TEXT("Interface") / TEXT("Cinematics") / Filename);
     SearchPaths.Add(DataPath / TEXT("Interface") / TEXT("Cinematics") / Filename);
     // Also try 1024 variant
     FString Filename1024 = Filename.Replace(TEXT("_800"), TEXT("_1024"));
-    SearchPaths.Add(DataPath / WowLocale::Get() / TEXT("Interface") / TEXT("Cinematics") / Filename1024);
+    SearchPaths.Add(DataPath / WowLocale::AssetLocale() / TEXT("Interface") / TEXT("Cinematics") / Filename1024);
     SearchPaths.Add(DataPath / TEXT("Interface") / TEXT("Cinematics") / Filename1024);
 
     for (const FString& Path : SearchPaths)

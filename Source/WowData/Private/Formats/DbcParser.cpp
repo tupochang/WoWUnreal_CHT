@@ -45,8 +45,22 @@ FString FDbcParser::GetString(uint32 Rec, uint32 Fld) const
 
 FString FDbcParser::GetLocalizedString(uint32 Record, uint32 FirstField) const
 {
+    if (!bIsValid) return FString();
     const uint32 Index = WowLocale::DbcIndex();
     FString Result = GetString(Record, FirstField + Index);
-    if (Result.IsEmpty()) Result = GetString(Record, FirstField);
-    return Result;
+    if (!Result.IsEmpty()) return Result;
+    if (Index != 0)
+    {
+        Result = GetString(Record, FirstField);
+        if (!Result.IsEmpty()) return Result;
+    }
+    // Fallback for patched DBCs where active locale and enUS columns are empty
+    // (e.g. enGB client carrying zhCN strings only in column 4).
+    for (uint32 Col = 0; Col < 16 && (FirstField + Col) < FieldCount; ++Col)
+    {
+        if (Col == Index || Col == 0) continue;
+        Result = GetString(Record, FirstField + Col);
+        if (!Result.IsEmpty()) return Result;
+    }
+    return FString();
 }

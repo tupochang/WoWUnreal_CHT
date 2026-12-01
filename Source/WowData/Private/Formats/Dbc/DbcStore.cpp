@@ -202,6 +202,17 @@ bool FDbcStore::LoadAll(FMpqManager& Mpq)
         }
     }
 
+    ClassNames.Reset();
+    if (TryLoadSingleDbc(Mpq, TEXT("DBFilesClient\\ChrClasses.dbc"), Parser) && Parser.GetFieldCount() >= 20)
+    {
+        for (uint32 Row = 0; Row < Parser.GetRecordCount(); ++Row)
+        {
+            const FString Name = Parser.GetLocalizedString(Row, 4);
+            if (!Name.IsEmpty()) ClassNames.Add(Parser.GetUInt(Row, 0), Name);
+        }
+        ++Loaded;
+    }
+
     if (LoadSingleDbc(Mpq, TEXT("DBFilesClient\\CharSections.dbc"), Parser))
     {
         CharSectionsDbc.Load(Parser);

@@ -113,7 +113,7 @@ FString DecodeText(const TArray<uint8>& Raw)
 TArray<FString> LooseFolders(const FString& DataPath)
 {
     if (DataPath.IsEmpty()) return {};
-    return { DataPath / WowLocale::Get() / TEXT("Interface") / TEXT("Cinematics"), DataPath / TEXT("Interface") / TEXT("Cinematics") };
+    return { DataPath / WowLocale::AssetLocale() / TEXT("Interface") / TEXT("Cinematics"), DataPath / TEXT("Interface") / TEXT("Cinematics") };
 }
 
 FString FindLoose(const FString& DataPath, const FString& Base, const TArray<FString>& Extensions)
@@ -267,7 +267,7 @@ FString PrepareSystemCopy(const FString& Source)
 FString ArchiveStamp(const FString& DataPath)
 {
     uint32 Hash = 0;
-    for (const FString& Folder : { DataPath, DataPath / WowLocale::Get() })
+    for (const FString& Folder : { DataPath, DataPath / WowLocale::AssetLocale() })
     {
         TArray<FString> Files;
         IFileManager::Get().FindFiles(Files, *(Folder / TEXT("*.mpq")), true, false);

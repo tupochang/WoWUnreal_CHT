@@ -272,7 +272,7 @@ bool FMpqManager::Initialize(const FString& InDataPath, const TArray<FString>& O
         }
         return INDEX_NONE;
     };
-    const FString SelectedLocale = WowLocale::Get();
+    const FString SelectedLocale = WowLocale::AssetLocale();
     // Filter only recognized stock language archives. Custom packs installed
     // inside another locale folder remain available (for example HD packs).
     const TCHAR* StockLocales[] = {TEXT("enUS"), TEXT("enGB"), TEXT("deDE"), TEXT("frFR"),
@@ -286,7 +286,7 @@ bool FMpqManager::Initialize(const FString& InDataPath, const TArray<FString>& O
             if (Leaf.Contains(Code, ESearchCase::IgnoreCase)) return SelectedLocale != Code;
         return false;
     });
-    UE_LOG(LogMpq, Log, TEXT("Selected asset locale: %s; custom overrides retained"), *SelectedLocale);
+    UE_LOG(LogMpq, Log, TEXT("Selected asset locale: %s (runtime locale: %s); custom overrides retained"), *SelectedLocale, *WowLocale::Get());
     if (bStockArchivesOnly)
         ArchiveNames.RemoveAll([&](const FString& Path) { return OriginalRank(Path) == INDEX_NONE; });
     ArchiveNames.Sort([&](const FString& A, const FString& B)

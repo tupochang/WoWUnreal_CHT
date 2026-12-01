@@ -48,6 +48,7 @@ class WOWDATA_API FDbcStore
 {
 public:
     static FDbcStore& Get();
+    FString ClassName(uint32 Id) const { return ClassNames.FindRef(Id); }
     FString EnchantmentName(uint32 Id) const { return EnchantmentNames.FindRef(Id); }
     /** SpellItemEnchantment effects: type (1 proc, 2 damage, 3 equip spell, 4 resistance, 5 stat ...), amount, argument. */
     struct FEnchantmentEffects { uint32 Type[3] = {}; int32 Amount[3] = {}; uint32 Arg[3] = {}; };
@@ -208,6 +209,7 @@ private:
     FTaxiNodesDbc TaxiNodesDbc;
     FQuestSortDbc QuestSortDbc;
     FLfgDungeonsDbc LfgDungeonsDbc;
+    TMap<uint32, FString> ClassNames;
     bool bLoaded = false;
     bool bDeferredLoaded = false;
 };
