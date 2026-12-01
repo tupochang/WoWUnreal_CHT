@@ -1,4 +1,5 @@
 #include "SWowQuestLog.h"
+#include "WowLocalizedStrings.h"
 #include "WowColor.h"
 #include "WowTextCentering.h"
 #include "WowWindowStyle.h"
@@ -247,7 +248,8 @@ void SWowQuestLog::Rebuild()
         FBox2f(FVector2f(0.f, 0.f), FVector2f(.6640625f, .86914f))));
 
     // QuestLogTitleText: GameFontNormal, TOP 0,-15, 300 wide.
-    Place(*Canvas, 191, 15, 300, 14, WowTitleBox(SNew(STextBlock).Text(LOCTEXT("QuestLogTitle", "Quest Log")).Font(Fnt(12))
+    const FWowLocalizedStrings& Loc = FWowLocalizedStrings::Get();
+    Place(*Canvas, 191, 15, 300, 14, WowTitleBox(SNew(STextBlock).Text(FText::FromString(Loc.Global(TEXT("QUEST_LOG"), TEXT("Quest Log")))).Font(Fnt(12))
         .ColorAndOpacity(FWowWindowStyle::Gold()).Justification(ETextJustify::Center)
         .ShadowOffset(FVector2D(1, 1)).ShadowColorAndOpacity(FLinearColor::Black), Fnt(12)));
 
@@ -283,7 +285,7 @@ void SWowQuestLog::Rebuild()
         [
             SNew(SHorizontalBox)
             + SHorizontalBox::Slot().FillWidth(1).HAlign(HAlign_Right).VAlign(VAlign_Center)
-            [ SNew(STextBlock).Text(LOCTEXT("ShowMap", "Show Map")).Font(Fnt(12)).ColorAndOpacity(FWowWindowStyle::Gold())
+            [ SNew(STextBlock).Text(FText::FromString(Loc.Global(TEXT("SHOW_MAP"), TEXT("Show Map")))).Font(Fnt(12)).ColorAndOpacity(FWowWindowStyle::Gold())
               .ShadowOffset(FVector2D(1, 1)).ShadowColorAndOpacity(FLinearColor::Black) ]
             + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
             [ SNew(SBox).WidthOverride(48 * Scale).HeightOverride(32 * Scale)
@@ -306,7 +308,7 @@ void SWowQuestLog::Rebuild()
     // QuestLogControlPanel (BOTTOMLEFT 18,11, 307x26): Abandon / Share / Track.
     Place(*Canvas, 18, 410, 307, 26, SAssignNew(BottomBarBox, SBox).VAlign(VAlign_Center));
     // QuestLogFrameCancelButton: BOTTOMRIGHT -7,14, 80x22.
-    Place(*Canvas, 595, 411, 80, 22, PanelButton(LOCTEXT("Close", "Close"), 80, 22,
+    Place(*Canvas, 595, 411, 80, 22, PanelButton(FText::FromString(Loc.Global(TEXT("CLOSE"), TEXT("Close"))), 80, 22,
         FOnClicked::CreateSP(this, &SWowQuestLog::OnCloseButtonClicked)));
 
     Root->SetContent(Canvas);
@@ -448,8 +450,9 @@ void SWowQuestLog::UpdateQuestList()
 
     if (QuestCountText.IsValid())
     {
-        // QUEST_LOG_COUNT_TEMPLATE "Quests: %d/%d"; QuestLog_UpdateQuestCount sizes the box to the text + 15.
-        const FString CountText = FString::Printf(TEXT("Quests: %d/25"), FMath::Min(PacketHandler->QuestLog.Num(), 25));
+        // QUESTS_LABEL ("Quests:") + " %d/25"; QuestLog_UpdateQuestCount sizes the box to the text + 15.
+        const FString QuestsLabel = FWowLocalizedStrings::Get().Global(TEXT("QUESTS_LABEL"), TEXT("Quests:"));
+        const FString CountText = FString::Printf(TEXT("%s %d/25"), *QuestsLabel, FMath::Min(PacketHandler->QuestLog.Num(), 25));
         QuestCountText->SetText(FText::FromString(CountText));
         if (CountBox.IsValid() && FSlateApplication::IsInitialized())
         {
@@ -462,7 +465,7 @@ void SWowQuestLog::UpdateQuestList()
     {
         QuestListScrollBox->AddSlot().Padding(0, 20, 0, 20)
         [
-            SNew(STextBlock).Text(LOCTEXT("NoQuests", "No active quests"))
+            SNew(STextBlock).Text(FText::FromString(FWowLocalizedStrings::Get().Global(TEXT("QUEST_LOG_NO_QUESTS"), TEXT("No active quests"))))
             .ColorAndOpacity(FWowWotlkStyle::TextLight()).Font(FWowWindowStyle::TitleFont(12))
             .Justification(ETextJustify::Center)
         ];
@@ -483,7 +486,10 @@ TSharedRef<SWidget> SWowQuestLog::CreateQuestEntry(const FWowQuestLogEntry& Ques
 {
     const bool bSelected = QuestIndex == SelectedQuestIndex;
     const FLinearColor Color = GetQuestDifficultyColor(QuestEntry.Level);
-    const FString StateTag = QuestEntry.State == 1 ? TEXT("(Complete)") : QuestEntry.State == 2 ? TEXT("(Failed)") : TEXT("");
+    const FString CompleteWord = FWowLocalizedStrings::Get().Global(TEXT("COMPLETE"), TEXT("Complete"));
+    const FString FailedWord = FWowLocalizedStrings::Get().Global(TEXT("FAILED"), TEXT("Failed"));
+    const FString StateTag = QuestEntry.State == 1 ? FString::Printf(TEXT("(%s)"), *CompleteWord)
+        : QuestEntry.State == 2 ? FString::Printf(TEXT("(%s)"), *FailedWord) : TEXT("");
     const FLinearColor TextColor = bSelected ? FLinearColor::White : Color;
     // Selected row: the original difficulty-tinted UI-QuestLogTitleHighlight bar.
     const FSlateBrush* Highlight = bSelected ? LoadBrush(TEXT("Interface\\QuestFrame\\UI-QuestLogTitleHighlight"),
@@ -661,11 +667,14 @@ TSharedRef<SWidget> SWowQuestLog::CreateQuestDetailPanel()
         SNew(STextBlock).Text(FText::FromString(GetQuestName(QuestEntry)))
         .Font(FWowNativeWidgetStyle::Heading(20)).ColorAndOpacity(ParchmentTitle()).AutoWrapText(true)
     ];
+    const FWowLocalizedStrings& Loc = FWowLocalizedStrings::Get();
     if (QuestEntry.State != 0)
     {
+        const FString StateText = QuestEntry.State == 1
+            ? FString::Printf(TEXT("- %s -"), *Loc.Global(TEXT("COMPLETE"), TEXT("Complete")))
+            : FString::Printf(TEXT("- %s -"), *Loc.Global(TEXT("FAILED"), TEXT("Failed")));
         Page->AddSlot().AutoHeight().Padding(0, 0, 0, 6)
-        [ BodyText(QuestEntry.State == 1 ? TEXT("- Complete -") : TEXT("- Failed -"),
-            QuestEntry.State == 1 ? ParchmentText() : Srgb(140, 0, 0)) ];
+        [ BodyText(StateText, QuestEntry.State == 1 ? ParchmentText() : Srgb(140, 0, 0)) ];
     }
     if (!Objectives.IsEmpty())
     {
@@ -674,7 +683,7 @@ TSharedRef<SWidget> SWowQuestLog::CreateQuestDetailPanel()
     Page->AddSlot().AutoHeight().Padding(0, 0, 0, 10)[ CreateObjectivesWidget(QuestEntry) ];
     if (!Description.IsEmpty())
     {
-        Page->AddSlot().AutoHeight().Padding(0, 4, 0, 4)[ SectionHeading(LOCTEXT("Description", "Description")) ];
+        Page->AddSlot().AutoHeight().Padding(0, 4, 0, 4)[ SectionHeading(FText::FromString(Loc.Global(TEXT("QUEST_DESCRIPTION"), TEXT("Description")))) ];
         Page->AddSlot().AutoHeight().Padding(0, 0, 0, 10)[ BodyText(Description) ];
     }
     Page->AddSlot().AutoHeight()[ CreateRewardsWidget(QuestEntry) ];
@@ -697,8 +706,11 @@ TSharedRef<SWidget> SWowQuestLog::CreateObjectivesWidget(const FWowQuestLogEntry
                 : FString::Printf(TEXT("Objective %d"), i + 1);
         }
         const bool bDone = Objective.Count >= Objective.Required;
+        const FString CompleteSuffix = bDone
+            ? FString::Printf(TEXT(" (%s)"), *FWowLocalizedStrings::Get().Global(TEXT("COMPLETE"), TEXT("Complete")))
+            : FString();
         const FString Line = FString::Printf(TEXT("- %s: %u/%u%s"), *ObjectiveLabel,
-            FMath::Min(Objective.Count, Objective.Required), Objective.Required, bDone ? TEXT(" (Complete)") : TEXT(""));
+            FMath::Min(Objective.Count, Objective.Required), Objective.Required, *CompleteSuffix);
         ObjectivesBox->AddSlot().AutoHeight().Padding(6, 1, 0, 1)[ BodyText(Line, bDone ? ParchmentDone() : ParchmentText()) ];
     }
     return ObjectivesBox;
@@ -717,18 +729,21 @@ TSharedRef<SWidget> SWowQuestLog::CreateRewardsWidget(const FWowQuestLogEntry& Q
         return Grid;
     };
 
+    const FWowLocalizedStrings& Loc = FWowLocalizedStrings::Get();
     TSharedRef<SVerticalBox> Box = SNew(SVerticalBox);
-    Box->AddSlot().AutoHeight().Padding(0, 4, 0, 4)[ SectionHeading(LOCTEXT("Rewards", "Rewards")) ];
+    Box->AddSlot().AutoHeight().Padding(0, 4, 0, 4)[ SectionHeading(FText::FromString(Loc.Global(TEXT("QUEST_REWARDS"), TEXT("Rewards")))) ];
     if (!QuestEntry.RewardChoiceItems.IsEmpty())
     {
         Box->AddSlot().AutoHeight().Padding(0, 0, 0, 4)
-        [ BodyText(TEXT("You will be able to choose one of these rewards:")) ];
+        [ BodyText(Loc.Global(TEXT("REWARD_CHOICES"), TEXT("You will be able to choose one of these rewards:"))) ];
         Box->AddSlot().AutoHeight().Padding(0, 0, 0, 8)[ ItemGrid(QuestEntry.RewardChoiceItems) ];
     }
     if (!QuestEntry.RewardItems.IsEmpty())
     {
         Box->AddSlot().AutoHeight().Padding(0, 0, 0, 4)
-        [ BodyText(QuestEntry.RewardChoiceItems.IsEmpty() ? TEXT("You will receive:") : TEXT("You will also receive:")) ];
+        [ BodyText(QuestEntry.RewardChoiceItems.IsEmpty()
+            ? Loc.Global(TEXT("REWARD_ITEMS_ONLY"), TEXT("You will receive:"))
+            : Loc.Global(TEXT("REWARD_ITEMS"), TEXT("You will also receive:"))) ];
         Box->AddSlot().AutoHeight().Padding(0, 0, 0, 8)[ ItemGrid(QuestEntry.RewardItems) ];
     }
     if (QuestEntry.RewardSpell)
@@ -736,7 +751,7 @@ TSharedRef<SWidget> SWowQuestLog::CreateRewardsWidget(const FWowQuestLogEntry& Q
         const FSpellDbcEntry* Spell = FDbcStore::Get().Spells().GetById(QuestEntry.RewardSpell);
         const FSpellIconDbcEntry* Icon = Spell ? FDbcStore::Get().SpellIcons().GetById(Spell->SpellIconID) : nullptr;
         const FSlateBrush* IconBrush = Icon && !Icon->TexturePath.IsEmpty() ? LoadBrush(Icon->TexturePath) : nullptr;
-        Box->AddSlot().AutoHeight().Padding(0, 0, 0, 4)[ BodyText(TEXT("You will learn:")) ];
+        Box->AddSlot().AutoHeight().Padding(0, 0, 0, 4)[ BodyText(Loc.Global(TEXT("REWARD_SPELL"), TEXT("You will learn:"))) ];
         Box->AddSlot().AutoHeight().Padding(0, 0, 0, 8)
         [
             SNew(SHorizontalBox)
@@ -754,7 +769,8 @@ TSharedRef<SWidget> SWowQuestLog::CreateRewardsWidget(const FWowQuestLogEntry& Q
             SNew(SHorizontalBox)
             + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 10, 0)
             [ BodyText(QuestEntry.RewardItems.IsEmpty() && QuestEntry.RewardChoiceItems.IsEmpty()
-                ? TEXT("You will receive:") : TEXT("You will also receive:")) ]
+                ? Loc.Global(TEXT("REWARD_ITEMS_ONLY"), TEXT("You will receive:"))
+                : Loc.Global(TEXT("REWARD_ITEMS"), TEXT("You will also receive:"))) ]
             + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[ CreateMoneyWidget(QuestEntry.RewardMoney) ]
         ];
     }
@@ -764,17 +780,20 @@ TSharedRef<SWidget> SWowQuestLog::CreateRewardsWidget(const FWowQuestLogEntry& Q
 TSharedRef<SWidget> SWowQuestLog::CreateBottomBar()
 {
     const FWowQuestLogEntry* Selected = GetSelectedQuest();
+    const FWowLocalizedStrings& Loc = FWowLocalizedStrings::Get();
 
     // Abandon 110 at LEFT 0,1; Track 100 at RIGHT -3,1; Share fills the gap (QuestLogFrame.xml).
     const bool bHasQuest = Selected != nullptr;
     const bool bTracked = Selected && Selected->bIsTracked;
     return SNew(SHorizontalBox)
         + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-        [ PanelButton(LOCTEXT("Abandon", "Abandon"), 110, 21, FOnClicked::CreateSP(this, &SWowQuestLog::OnAbandonClicked), bHasQuest) ]
+        [ PanelButton(FText::FromString(Loc.Global(TEXT("ABANDON_QUEST_ABBREV"), TEXT("Abandon"))), 110, 21, FOnClicked::CreateSP(this, &SWowQuestLog::OnAbandonClicked), bHasQuest) ]
         + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-        [ PanelButton(LOCTEXT("Share", "Share"), 94, 21, FOnClicked::CreateSP(this, &SWowQuestLog::OnShareClicked), bHasQuest) ]
+        [ PanelButton(FText::FromString(Loc.Global(TEXT("SHARE_QUEST_ABBREV"), TEXT("Share"))), 94, 21, FOnClicked::CreateSP(this, &SWowQuestLog::OnShareClicked), bHasQuest) ]
         + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 3 * Scale, 0)
-        [ PanelButton(bTracked ? LOCTEXT("Untrack", "Untrack") : LOCTEXT("Track", "Track"), 100, 21,
+        [ PanelButton(FText::FromString(bTracked
+            ? Loc.Global(TEXT("UNTRACK_QUEST"), TEXT("Untrack"))
+            : Loc.Global(TEXT("TRACK_QUEST_ABBREV"), TEXT("Track"))), 100, 21,
             FOnClicked::CreateSP(this, &SWowQuestLog::OnTrackClicked), bHasQuest) ];
 }
 

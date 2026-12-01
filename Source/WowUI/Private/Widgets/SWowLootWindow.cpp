@@ -1,4 +1,5 @@
 #include "Widgets/SWowLootWindow.h"
+#include "WowLocalizedStrings.h"
 #include "WowColor.h"
 #include "WowWindowStyle.h"
 #include "WowItemPresentation.h"
@@ -85,7 +86,7 @@ void SWowLootWindow::Construct(const FArguments& InArgs)
             + SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
             [ SNew(SOverlay)
               + SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Center)
-              [ SNew(STextBlock).Text(FText::FromString(TEXT("Items")))
+              [ SNew(STextBlock).Text_Lambda([]{ return FText::FromString(FWowLocalizedStrings::Get().Global(TEXT("ITEMS"), TEXT("Items"))); })
                 .Font(FWowWindowStyle::TitleFont(14)).ColorAndOpacity(FWowWindowStyle::Gold())
                 .ShadowOffset(FVector2D(1, 1)).ShadowColorAndOpacity(FLinearColor::Black) ]
               + SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Center)

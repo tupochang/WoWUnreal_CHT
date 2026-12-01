@@ -1,4 +1,5 @@
 #include "WowLoginController.h"
+#include "WowLocalizedStrings.h"
 #include "WowUiSurfaces.h"
 #include "WowLoginPlacement.h"
 #include "WowLoginTheme.h"
@@ -3735,19 +3736,27 @@ void AWowLoginController::ShowLoadingScreen(uint32 MapId)
         TEXT("Experimental options in the client settings let you try new visual features."),
         TEXT("If the data folder is not linked, the client falls back to placeholder assets.")
     };
-    const int32 TipCount = UE_ARRAY_COUNT(LoadingTips);
+    const TArray<FString> DbcTips = FWowLocalizedStrings::Get().GetGameTips();
+    const int32 TipCount = DbcTips.Num() > 0 ? DbcTips.Num() : UE_ARRAY_COUNT(LoadingTips);
     // Entering the world shows the loading screen twice (Enter World, then world session):
     // keep the same tip for that one load instead of switching it a second later.
     static int32 LastTipIndex = -1;
     static double LastTipTime = -1000.0;
     const double TipNow = FPlatformTime::Seconds();
-    if (LastTipIndex < 0 || TipNow - LastTipTime > 15.0)
+    if (LastTipIndex < 0 || LastTipIndex >= TipCount || TipNow - LastTipTime > 15.0)
         LastTipIndex = TipCount > 0 ? FMath::RandRange(0, TipCount - 1) : 0;
     LastTipTime = TipNow;
     const int32 TipIndex = LastTipIndex;
     if (TipCount > 0)
     {
-        LoadingScreenWidget->SetTipText(FString::Printf(TEXT("Tip: %s"), LoadingTips[TipIndex]));
+        if (DbcTips.IsValidIndex(TipIndex))
+        {
+            LoadingScreenWidget->SetTipText(DbcTips[TipIndex]);
+        }
+        else
+        {
+            LoadingScreenWidget->SetTipText(FString::Printf(TEXT("Tip: %s"), LoadingTips[TipIndex]));
+        }
     }
 
     if (WorldManager && WorldManager->GetMpqManager())

@@ -1,5 +1,6 @@
 #include "Mpq/MpqManager.h"
 #include "WowLocale.h"
+#include "WowLocalizedStrings.h"
 #include "HAL/PlatformFileManager.h"
 #include "HAL/FileManager.h"
 #include "Misc/Paths.h"
@@ -428,6 +429,10 @@ bool FMpqManager::Initialize(const FString& InDataPath, const TArray<FString>& O
     }
     bInitialized = OpenedCount > 0;
     UE_LOG(LogMpq, Log, TEXT("MPQ Manager: %d archives from %s"), OpenedCount, *DataPath);
+    if (bInitialized)
+    {
+        FWowLocalizedStrings::Get().LoadFromMpq(*this);
+    }
     return bInitialized;
 }
 

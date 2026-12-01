@@ -130,6 +130,7 @@ public:
 
 	/** Set the font manager for font rendering */
 	void SetFontManager(FWowFontManager* InFontManager) { FontManager = InFontManager; }
+	FWowFontManager* GetFontManager() const { return FontManager; }
 
 	/** Set MPQ manager for loading texture files */
 	void SetMpqManager(FMpqManager* InMpqManager) { MpqManager = InMpqManager; }

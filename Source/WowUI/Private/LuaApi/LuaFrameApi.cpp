@@ -1,7 +1,9 @@
 #include "LuaApiRegistry.h"
 #include "WowColor.h"
 #include "WowEventSystem.h"
+#include "WowFontManager.h"
 #include "WowFrameManager.h"
+#include "WowLocalizedStrings.h"
 #include "WowFrameTypes.h"
 #include "WowEntity.h"
 #include "WowSpellPresentation.h"
@@ -948,7 +950,31 @@ static bool SiblingSlotPoint(UWidget* Rel, UWidget* Self, const FVector2D& Fract
 	const FAnchors A = RelSlot->GetAnchors();
 	const FMargin O = RelSlot->GetOffsets();
 	const FVector2D Align = RelSlot->GetAlignment();
-	const FVector2D Desired = Rel->GetDesiredSize();
+	FVector2D Desired = Rel->GetDesiredSize();
+	if (RelSlot->GetAutoSize())
+	{
+		if (UTextBlock* RelText = Cast<UTextBlock>(Rel))
+		{
+			if (FSlateApplication::IsInitialized() && FSlateApplication::Get().GetRenderer())
+			{
+				const TSharedRef<FSlateFontMeasure> Measure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+				const FSlateFontInfo Font = RelText->GetFont();
+				const float LineH = static_cast<float>(Measure->GetMaxCharacterHeight(Font));
+				TArray<FString> Lines;
+				RelText->GetText().ToString().ParseIntoArray(Lines, TEXT("\n"), false);
+				if (Lines.IsEmpty()) Lines.Add(FString());
+				float MaxW = 0.f;
+				for (const FString& LStr : Lines)
+				{
+					MaxW = FMath::Max(MaxW, static_cast<float>(Measure->Measure(LStr, Font).X));
+				}
+				if (LineH > 0.f)
+				{
+					Desired = FVector2D(MaxW, LineH * Lines.Num());
+				}
+			}
+		}
+	}
 	for (int32 Axis = 0; Axis < 2; ++Axis)
 	{
 		const float Min = static_cast<float>(Axis == 0 ? A.Minimum.X : A.Minimum.Y);
@@ -1006,7 +1032,31 @@ static bool NestedSlotPoint(UWidget* Rel, UWidget* Self, const FVector2D& Fracti
 	const FAnchors A = RelSlot->GetAnchors();
 	const FMargin O = RelSlot->GetOffsets();
 	const FVector2D Align = RelSlot->GetAlignment();
-	const FVector2D Desired = Rel->GetDesiredSize();
+	FVector2D Desired = Rel->GetDesiredSize();
+	if (RelSlot->GetAutoSize())
+	{
+		if (UTextBlock* RelText = Cast<UTextBlock>(Rel))
+		{
+			if (FSlateApplication::IsInitialized() && FSlateApplication::Get().GetRenderer())
+			{
+				const TSharedRef<FSlateFontMeasure> Measure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+				const FSlateFontInfo Font = RelText->GetFont();
+				const float LineH = static_cast<float>(Measure->GetMaxCharacterHeight(Font));
+				TArray<FString> Lines;
+				RelText->GetText().ToString().ParseIntoArray(Lines, TEXT("\n"), false);
+				if (Lines.IsEmpty()) Lines.Add(FString());
+				float MaxW = 0.f;
+				for (const FString& LStr : Lines)
+				{
+					MaxW = FMath::Max(MaxW, static_cast<float>(Measure->Measure(LStr, Font).X));
+				}
+				if (LineH > 0.f)
+				{
+					Desired = FVector2D(MaxW, LineH * Lines.Num());
+				}
+			}
+		}
+	}
 	FVector2D Inner;
 	for (int32 Axis = 0; Axis < 2; ++Axis)
 	{
@@ -3416,6 +3466,24 @@ static int LF_CreateFontString(lua_State* L)
 		{
 			UTextBlock* TextWidget = NewObject<UTextBlock>(ParentCanvas);
 			TextWidget->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+			if (FWowFontManager* FontMgr = Ctx->FrameManager->GetFontManager(); FontMgr && FontMgr->IsInitialized())
+			{
+				const char* Inherits = (lua_type(L, 4) == LUA_TSTRING) ? lua_tostring(L, 4) : nullptr;
+				const FString FontObj = (Inherits && Inherits[0]) ? FString(UTF8_TO_TCHAR(Inherits)) : TEXT("GameFontNormal");
+				const FWowFontManager::FFontStyle* FontStyle = FontMgr->FindFontStyle(FontObj);
+				const float WowHeight = (FontStyle && FontStyle->bHasHeight && FontStyle->Height > 0.f)
+					? FontStyle->Height
+					: (FontObj.Contains(TEXT("Header")) ? 14.f
+						: FontObj.Contains(TEXT("Large")) ? 16.f
+						: FontObj.Contains(TEXT("Small")) ? 10.f : 12.f);
+				const float Scale = FMath::Max(0.1f, Ctx->FrameManager->GetUIScale());
+				const int32 SlatePts = FMath::Max(6, FMath::RoundToInt(WowHeight * Scale * 0.75f));
+				TextWidget->SetFont(FontMgr->GetFont(FontObj, SlatePts));
+				if (FontStyle && FontStyle->bHasColor)
+				{
+					TextWidget->SetColorAndOpacity(FSlateColor(FontStyle->Color));
+				}
+			}
 			if (UCanvasPanelSlot* Slot = ParentCanvas->AddChildToCanvas(TextWidget))
 			{
 				Slot->SetAnchors(FAnchors(0.f, 0.f));
@@ -4571,6 +4639,10 @@ static int LF_SetText(lua_State* L)
 			GWowMarkupBaseColors.Remove(Key);
 		}
 		TextBlock->SetText(FText::FromString(bMarkup ? Plain : Source));
+		if (IsRegionTable(L, 1))
+		{
+			ReplayRegionDependents(L, 1);
+		}
 	}
 	else if (UEditableTextBox* EditBox = GetEditBoxWidgetForTable(L, 1))
 	{
@@ -5868,15 +5940,24 @@ static int LF_TooltipSetBagItem(lua_State* L)
 	return 0;
 }
 
-static const TCHAR* GetTooltipEquipmentSlotName(int32 SlotId)
+static FString GetTooltipEquipmentSlotName(int32 SlotId)
 {
+	static const TCHAR* SlotKeys[] = {
+		TEXT("INVTYPE_HEAD"), TEXT("INVTYPE_NECK"), TEXT("INVTYPE_SHOULDER"), TEXT("INVTYPE_BODY"), TEXT("INVTYPE_CHEST"),
+		TEXT("INVTYPE_WAIST"), TEXT("INVTYPE_LEGS"), TEXT("INVTYPE_FEET"), TEXT("INVTYPE_WRIST"), TEXT("INVTYPE_HAND"),
+		TEXT("INVTYPE_FINGER"), TEXT("INVTYPE_FINGER"), TEXT("INVTYPE_TRINKET"), TEXT("INVTYPE_TRINKET"), TEXT("INVTYPE_CLOAK"),
+		TEXT("INVTYPE_WEAPONMAINHAND"), TEXT("INVTYPE_WEAPONOFFHAND"), TEXT("INVTYPE_RANGED"), TEXT("INVTYPE_TABARD")
+	};
 	static const TCHAR* SlotNames[] = {
 		TEXT("Head"), TEXT("Neck"), TEXT("Shoulder"), TEXT("Shirt"), TEXT("Chest"),
 		TEXT("Waist"), TEXT("Legs"), TEXT("Feet"), TEXT("Wrist"), TEXT("Hands"),
 		TEXT("Finger"), TEXT("Finger"), TEXT("Trinket"), TEXT("Trinket"), TEXT("Back"),
 		TEXT("Main Hand"), TEXT("Off Hand"), TEXT("Ranged"), TEXT("Tabard")
 	};
-	return SlotId >= 1 && SlotId <= UE_ARRAY_COUNT(SlotNames) ? SlotNames[SlotId - 1] : TEXT("Equipped");
+	const FWowLocalizedStrings& Loc = FWowLocalizedStrings::Get();
+	return SlotId >= 1 && SlotId <= UE_ARRAY_COUNT(SlotNames)
+		? Loc.Global(SlotKeys[SlotId - 1], SlotNames[SlotId - 1])
+		: Loc.Global(TEXT("EQUIPPED"), TEXT("Equipped"));
 }
 
 // r285: GameTooltip:SetGuildBankItem(tab, slot) for the guild bank's item buttons.
@@ -5942,7 +6023,7 @@ static int LF_TooltipSetInventoryItem(lua_State* L)
 			ItemEntry,
 			BuildTooltipItemLink(ItemEntry),
 			FMath::Max(Item->GetStackCount(), 1),
-			FString::Printf(TEXT("Equipped: %s"), GetTooltipEquipmentSlotName(SlotId)),
+			FString::Printf(TEXT("%s: %s"), *FWowLocalizedStrings::CustomUi(TEXT("Equipped"), TEXT("已装备"), TEXT("已裝備")), *GetTooltipEquipmentSlotName(SlotId)),
 			Item->GetDurability(),
 			Item->GetMaxDurability(),
 			/*bEquipped*/ true,

@@ -749,6 +749,16 @@ bool LoadAddonInternal(
 	}
 
 	MarkAddonLoadedInternal(AddonName);
+	// CombatIndicator1..6 use bare <Anchor> (without <Anchors>) in XML, which WoW leaves unrendered
+	// until BigFoot_PlayAnim calls Show(); keep their placeholder "COMPLETE" text hidden until shown.
+	if (FrameManager && AddonName.Equals(TEXT("CombatIndicator"), ESearchCase::IgnoreCase))
+	{
+		for (int32 Idx = 1; Idx <= 6; ++Idx)
+		{
+			const int64 Handle = FrameManager->FindFrame(FString::Printf(TEXT("CombatIndicator%d"), Idx));
+			if (Handle >= 0) FrameManager->SetFrameVisible(Handle, false);
+		}
+	}
 	if (EventSystem)
 	{
 		EventSystem->FireEvent(TEXT("ADDON_LOADED"), { AddonName });

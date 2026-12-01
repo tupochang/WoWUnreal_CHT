@@ -1,4 +1,5 @@
 #include "WowFrameManager.h"
+#include "WowLocalizedStrings.h"
 #include "WowFrameLayout.h"
 #include "WowColor.h"
 #include "WowUIManager.h"
@@ -4718,6 +4719,10 @@ UWidget* FWowFrameManager::CreateWidgetForFrame(const FWowFrameDef& Def, int64 H
 		// Force-hide orphaned frames — they belong inside a container that doesn't exist yet
 		bForceHidden = true;
 	}
+	if (Def.Name.StartsWith(TEXT("VoiceChatTalkers")))
+	{
+		bForceHidden = true;
+	}
 
 	UE_LOG(LogWowFrame, Log, TEXT("CreateFrame: %s type=%d canvas=%p parent=%p hidden=%d"),
 		*Def.Name, (int32)Def.Type, Canvas, ParentCanvas, Def.bHidden);
@@ -7946,18 +7951,21 @@ void FWowFrameManager::ShowNativeTooltipForFrame(int64 OwnerHandle)
 	}
 	else if (Name == TEXT("MiniMapMailFrame"))
 	{
-		Title = TEXT("Unread Mail");
-		DetailLines.Add(TEXT("You have unread mail waiting at a mailbox."));
+		const FWowLocalizedStrings& Loc = FWowLocalizedStrings::Get();
+		Title = Loc.Global(TEXT("HAVE_MAIL"), TEXT("Unread Mail"));
+		DetailLines.Add(Loc.Global(TEXT("HAVE_MAIL_FROM"), TEXT("You have unread mail waiting at a mailbox.")));
 	}
 	else if (Name == TEXT("MiniMapLFGFrame") || Name == TEXT("LFDMicroButton"))
 	{
-		Title = TEXT("Dungeon Finder");
-		DetailLines.Add(TEXT("Click to choose a dungeon and group role."));
+		const FWowLocalizedStrings& Loc = FWowLocalizedStrings::Get();
+		Title = Loc.Global(TEXT("DUNGEONS_BUTTON"), TEXT("Dungeon Finder"));
+		DetailLines.Add(Loc.Global(TEXT("NEWBIE_TOOLTIP_LFGPARENT"), TEXT("Click to choose a dungeon and group role.")));
 	}
 	else if (Name == TEXT("MinimapZoneTextButton") || Name == TEXT("MiniMapWorldMapButton"))
 	{
-		Title = TEXT("World Map");
-		DetailLines.Add(TEXT("Click to open the world map."));
+		const FWowLocalizedStrings& Loc = FWowLocalizedStrings::Get();
+		Title = Loc.Global(TEXT("WORLD_MAP"), TEXT("World Map"));
+		DetailLines.Add(Loc.Global(TEXT("NEWBIE_TOOLTIP_WORLDMAP"), TEXT("Click to open the world map.")));
 	}
 	else
 	{
@@ -8287,6 +8295,11 @@ void FWowFrameManager::SyncChildVisibility()
 		TEXT("PVPInfoTextString"),
 		TEXT("ReadyCheckListenerFrame"),
 		TEXT("ReadyCheckFrame"),
+		TEXT("VoiceChatTalkers"),
+		TEXT("VoiceChatTalkersSpeaker"),
+		TEXT("VoiceChatTalkersButton1"),
+		TEXT("VoiceChatTalkersButton1Speaker"),
+		TEXT("PlayerSpeakerFrame"),
 		TEXT("GMChatFrame"),
 		TEXT("GMChatFrameEditBox"),
 		// Context menus and token/currency displays are shown by Lua only when

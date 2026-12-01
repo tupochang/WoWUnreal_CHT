@@ -28,6 +28,7 @@
 #include "Materials/Material.h"
 #include "Engine/Texture2D.h"
 #include "Mpq/MpqManager.h"
+#include "WowLocalizedStrings.h"
 #include "Formats/BlpParser.h"
 #include "WowTextureFactory.h"
 #include "WowAddonSettings.h"
@@ -414,7 +415,7 @@ void SWowCharacterSelectWidget::Construct(const FArguments& InArgs)
                     + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.0f, 0.0f, 0.0f, 22.0f)
                     [
                         WowCharacterSelectUI::MakeRedButton(
-                            TEXT("Change Realm"),
+                            FWowLocalizedStrings::Get().Glue(TEXT("CHANGE_REALM"), TEXT("Change Realm")),
                             FOnClicked::CreateLambda([this]() -> FReply
                             {
                                 OnChangeRealmRequest.ExecuteIfBound();
@@ -434,7 +435,7 @@ void SWowCharacterSelectWidget::Construct(const FArguments& InArgs)
                     + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.0f, 8.0f, 0.0f, 0.0f)
                     [
                         WowCharacterSelectUI::MakeRedButton(
-                            TEXT("Create New Character"),
+                            FWowLocalizedStrings::Get().Glue(TEXT("CREATE_NEW_CHARACTER"), TEXT("Create New Character")),
                             FOnClicked::CreateLambda([this]() -> FReply
                             {
                                 OnCreateCharacterRequest.ExecuteIfBound();
@@ -503,9 +504,9 @@ void SWowCharacterSelectWidget::Construct(const FArguments& InArgs)
             + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 1.0f, 0.0f, 8.0f)
             [
                 SAssignNew(SelectedDetailLabel, STextBlock)
-                .Text(FText::FromString(TEXT("Choose a character from the list")))
+                .Text(FText::FromString(TEXT("")))
                 .Justification(ETextJustify::Center)
-                .Font(FCoreStyle::GetDefaultFontStyle("Regular", 14))
+                .Font(CharacterListFont(14))
                 .ColorAndOpacity(FWowWotlkStyle::TextLight())
                 .ShadowOffset(FVector2D(1.0f, 1.0f))
                 .ShadowColorAndOpacity(FLinearColor::Black)
@@ -514,7 +515,7 @@ void SWowCharacterSelectWidget::Construct(const FArguments& InArgs)
             + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
             [
                 WowCharacterSelectUI::MakeRedButton(
-                    TEXT("Enter World"),
+                    FWowLocalizedStrings::Get().Glue(TEXT("ENTER_WORLD"), TEXT("Enter World")),
                     FOnClicked::CreateLambda([this]() -> FReply
                     {
                         EnterSelectedCharacter();
@@ -535,7 +536,7 @@ void SWowCharacterSelectWidget::Construct(const FArguments& InArgs)
             + SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 6.0f, 0.0f)
             [
                 WowCharacterSelectUI::MakeRedButton(
-                    TEXT("Delete Character"),
+                    FWowLocalizedStrings::Get().Glue(TEXT("DELETE_CHARACTER"), TEXT("Delete Character")),
                     FOnClicked::CreateLambda([this]() -> FReply
                     {
                         DeleteSelectedCharacter();
@@ -547,7 +548,7 @@ void SWowCharacterSelectWidget::Construct(const FArguments& InArgs)
             + SHorizontalBox::Slot().AutoWidth()
             [
                 WowCharacterSelectUI::MakeRedButton(
-                    TEXT("Back"),
+                    FWowLocalizedStrings::Get().Glue(TEXT("BACK"), TEXT("Back")),
                     FOnClicked::CreateLambda([this]() -> FReply
                     {
                         OnBackRequest.ExecuteIfBound();
@@ -564,7 +565,7 @@ void SWowCharacterSelectWidget::Construct(const FArguments& InArgs)
         .Padding(24.0f, 0.0f, 0.0f, 52.0f)
         [
             WowCharacterSelectUI::MakeRedButton(
-                TEXT("AddOns"),
+                FWowLocalizedStrings::Get().Glue(TEXT("ADDONS"), TEXT("AddOns")),
                 FOnClicked::CreateLambda([]() -> FReply
                 {
                     SWowAddonList::OpenInViewport(false);
@@ -580,7 +581,7 @@ void SWowCharacterSelectWidget::Construct(const FArguments& InArgs)
         [
             SAssignNew(StatusLabel, STextBlock)
             .Text(FText::GetEmpty())
-            .Font(FCoreStyle::GetDefaultFontStyle("Regular", 12))
+            .Font(CharacterListFont(12))
             .ColorAndOpacity(FWowWotlkStyle::GoldDim())
             .ShadowOffset(FVector2D(1.0f, 1.0f))
             .ShadowColorAndOpacity(FLinearColor::Black)
@@ -829,7 +830,9 @@ void SWowCharacterSelectWidget::PopulateCharacters(const TArray<FWowCharacterInf
     }
 
     SelectCharacter(0);
-    SetStatusText(FString::Printf(TEXT("%d character(s) available."), Characters.Num()));
+    SetStatusText(FWowLocalizedStrings::FormatWowTemplate(
+        FWowLocalizedStrings::CustomUi(TEXT("%d character(s) available."), TEXT("共有 %d 个角色可用。"), TEXT("共有 %d 個角色可用。")),
+        { FString::FromInt(Characters.Num()) }));
 }
 
 void SWowCharacterSelectWidget::SetRealmName(const FString& RealmName)

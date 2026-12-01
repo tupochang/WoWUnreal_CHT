@@ -1,4 +1,5 @@
 #include "WowGameplayController.h"
+#include "WowLocalizedStrings.h"
 #include "WowLocalMount.h"
 #include "WowPlayerTorchComponent.h"
 #include "WowSpellMeshComponent.h"
@@ -19167,7 +19168,7 @@ TSharedRef<SWidget> AWowGameplayController::CreateGameMenuButton(const FString& 
 				[
 					SNew(STextBlock)
 					.Text(FText::FromString(Label))
-					.Font(FCoreStyle::GetDefaultFontStyle("Regular", 14))
+					.Font(FWowWindowStyle::TitleFont(14))
 					.ColorAndOpacity(TextColor)
 					.Justification(ETextJustify::Center)
 					.ShadowOffset(FVector2D(1.0f, 1.0f))
@@ -19220,27 +19221,28 @@ void AWowGameplayController::ShowGameMenu()
 			];
 		};
 
-		AddButton(TEXT("Video"), FSimpleDelegate::CreateLambda([this]()
+		const FWowLocalizedStrings& Loc = FWowLocalizedStrings::Get();
+		AddButton(Loc.Global(TEXT("VIDEOOPTIONS_MENU"), TEXT("Video")), FSimpleDelegate::CreateLambda([this]()
 		{
 			OnGameMenuPlaceholderClicked(TEXT("Video"));
 		}));
-		AddButton(TEXT("Sound"), FSimpleDelegate::CreateLambda([this]()
+		AddButton(Loc.Global(TEXT("SOUNDOPTIONS_MENU"), TEXT("Sound")), FSimpleDelegate::CreateLambda([this]()
 		{
 			OnGameMenuPlaceholderClicked(TEXT("Sound"));
 		}));
-		AddButton(TEXT("Interface"), FSimpleDelegate::CreateLambda([this]()
+		AddButton(Loc.Global(TEXT("UIOPTIONS_MENU"), TEXT("Interface")), FSimpleDelegate::CreateLambda([this]()
 		{
 			OnGameMenuPlaceholderClicked(TEXT("Interface"));
 		}));
-		AddButton(TEXT("Key Bindings"), FSimpleDelegate::CreateLambda([this]()
+		AddButton(Loc.Global(TEXT("KEY_BINDINGS"), TEXT("Key Bindings")), FSimpleDelegate::CreateLambda([this]()
 		{
 			OnGameMenuPlaceholderClicked(TEXT("Key Bindings"));
 		}));
-		AddButton(TEXT("Macros"), FSimpleDelegate::CreateLambda([this]()
+		AddButton(Loc.Global(TEXT("MACROS"), TEXT("Macros")), FSimpleDelegate::CreateLambda([this]()
 		{
 			OnGameMenuPlaceholderClicked(TEXT("Macros"));
 		}));
-		AddButton(TEXT("AddOns"), FSimpleDelegate::CreateLambda([this]()
+		AddButton(Loc.Global(TEXT("ADDONS"), TEXT("AddOns")), FSimpleDelegate::CreateLambda([this]()
 		{
 			OnGameMenuResumeClicked();
 			SWowAddonList::OpenInViewport(true);
@@ -19257,11 +19259,11 @@ void AWowGameplayController::ShowGameMenu()
 						TEXT("=EscapeMenuButton"));
 			}));
 		}
-		AddButton(TEXT("Logout"), FSimpleDelegate::CreateLambda([this]()
+		AddButton(Loc.Global(TEXT("LOGOUT"), TEXT("Logout")), FSimpleDelegate::CreateLambda([this]()
 		{
 			OnGameMenuLogoutClicked();
 		}), false, &GameMenuLogoutButton);
-		AddButton(TEXT("Exit Game"), FSimpleDelegate::CreateLambda([this]()
+		AddButton(Loc.Global(TEXT("EXIT_GAME"), TEXT("Exit Game")), FSimpleDelegate::CreateLambda([this]()
 		{
 			OnGameMenuExitClicked();
 		}), false, &GameMenuExitButton);
@@ -19273,7 +19275,7 @@ void AWowGameplayController::ShowGameMenu()
 			SNew(SBox)
 			.HeightOverride(1.0f)
 		];
-		AddButton(TEXT("Return to Game"), FSimpleDelegate::CreateLambda([this]()
+		AddButton(Loc.Global(TEXT("RETURN_TO_GAME"), TEXT("Return to Game")), FSimpleDelegate::CreateLambda([this]()
 		{
 			OnGameMenuResumeClicked();
 		}), false, &GameMenuResumeButton);

@@ -1,6 +1,8 @@
 #include "WowLoginWidget.h"
 #include "WowLoginTheme.h"
 #include "WowFontManager.h"
+#include "WowWindowStyle.h"
+#include "WowLocalizedStrings.h"
 #include "Mpq/MpqManager.h"
 #include "Formats/BlpParser.h"
 #include "WowTextureFactory.h"
@@ -339,29 +341,42 @@ void SWowLoginWidget::Construct(const FArguments& InArgs)
             .ShadowOffset_Lambda([]{return GWowGlueShadowOffset;})
             .ShadowColorAndOpacity_Lambda([]{return GWowGlueShadowColor;}); // r280: GlueFontNormal
     };
-    // r405: the glue button caption (GlueFontNormal size, black outline), also on the link buttons.
-    auto GlueCaption=[this](const TCHAR* Text)->TSharedRef<SWidget>
+    auto LocLabel=[this](TFunction<FString()> GetText,int32 Size=14)
     {
-        return SNew(STextBlock).Text(FText::FromString(Text))
+        return SNew(STextBlock).Text_Lambda([GetText]{return FText::FromString(GetText());})
+            .Font_Lambda([this,Size]{return LoginFont(Size==14?WowLoginGlue::FontPoints(15.f):Size);})
+            .ColorAndOpacity_Lambda([]{return FSlateColor(GWowGlueTextColor);})
+            .ShadowOffset_Lambda([]{return GWowGlueShadowOffset;})
+            .ShadowColorAndOpacity_Lambda([]{return GWowGlueShadowColor;});
+    };
+    // r405: the glue button caption (GlueFontNormal size, black outline), also on the link buttons.
+    auto GlueCaption=[this](TFunction<FString()> GetText)->TSharedRef<SWidget>
+    {
+        return SNew(STextBlock).Text_Lambda([GetText]{return FText::FromString(GetText());})
             .Font_Lambda([this]{FSlateFontInfo Font=LoginFont(WowLoginGlue::FontPoints(15.f));
                 Font.OutlineSettings.OutlineSize=1;Font.OutlineSettings.OutlineColor=FLinearColor(0.f,0.f,0.f,.9f);return Font;})
             .ColorAndOpacity_Lambda([]{return FSlateColor(GWowGlueTextColor);})
             .ShadowOffset_Lambda([]{return GWowGlueShadowOffset;})
             .ShadowColorAndOpacity_Lambda([]{return GWowGlueShadowColor;});
     };
-    auto Button=[this](const TCHAR* Text,FOnClicked Action)
+    auto LocButton=[this](TFunction<FString()> GetText,FOnClicked Action)
     {
-        // r396 (Stefan 16.10, our Login button next to the client's): the caption is the glue
-        // button font, FRIZQT 15 like GlueFontNormal (it was 10 points, smaller than the field
-        // captions), with the client's thin black outline around the gold letters.
         return SNew(SButton).ButtonStyle(&LoginButtonStyle).HAlign(HAlign_Center).VAlign(VAlign_Center)
             .OnClicked(Action)
-            [SNew(STextBlock).Text(FText::FromString(Text))
+            [SNew(STextBlock).Text_Lambda([GetText]{return FText::FromString(GetText());})
                 .Font_Lambda([this]{FSlateFontInfo Font=LoginFont(WowLoginGlue::FontPoints(15.f));
                     Font.OutlineSettings.OutlineSize=1;Font.OutlineSettings.OutlineColor=FLinearColor(0.f,0.f,0.f,.9f);return Font;})
                 .ColorAndOpacity_Lambda([]{return FSlateColor(GWowGlueTextColor);})
                 .ShadowOffset_Lambda([]{return GWowGlueShadowOffset;})
                 .ShadowColorAndOpacity_Lambda([]{return GWowGlueShadowColor;})];
+    };
+    auto GlueStr=[](const TCHAR* Key,const TCHAR* Fallback)->TFunction<FString()>
+    {
+        return [Key,Fallback]{ return FWowLocalizedStrings::Get().Glue(Key,Fallback); };
+    };
+    auto CustomStr=[](const TCHAR* En,const TCHAR* ZhCn,const TCHAR* ZhTw)->TFunction<FString()>
+    {
+        return [En,ZhCn,ZhTw]{ return FWowLocalizedStrings::CustomUi(En,ZhCn,ZhTw); };
     };
     auto Field=[this](TSharedPtr<SEditableTextBox>& Out,bool Password)
     {
@@ -407,16 +422,16 @@ void SWowLoginWidget::Construct(const FArguments& InArgs)
     // D3 patch's wide capitals): the labels shrink to fit their rectangle instead of being clipped.
     auto Fit=[](TSharedRef<SWidget> Content)
     { return SNew(SScaleBox).Stretch(EStretch::ScaleToFit).StretchDirection(EStretchDirection::DownOnly)[Content]; };
-    PlaceThemed(TEXT("account_label"),550,336,180,22,SNew(SBox).HAlign(HAlign_Center)[Fit(Label(TEXT("Account Name")))]);
+    PlaceThemed(TEXT("account_label"),550,336,180,22,SNew(SBox).HAlign(HAlign_Center)[Fit(LocLabel(GlueStr(TEXT("ACCOUNT_NAME"),TEXT("Account Name"))))]);
     // r388: 200 x 37 glue units (187.5 x 34.7 here), centred where the old 180 x 27 boxes were.
     PlaceThemed(TEXT("account_field"),546.25f,354.2f,187.5f,34.7f,Field(UsernameBox,false));
-    PlaceThemed(TEXT("password_label"),550,403,180,22,SNew(SBox).HAlign(HAlign_Center)[Fit(Label(TEXT("Password")))]);
+    PlaceThemed(TEXT("password_label"),550,403,180,22,SNew(SBox).HAlign(HAlign_Center)[Fit(LocLabel(GlueStr(TEXT("PASSWORD"),TEXT("Password"))))]);
     PlaceThemed(TEXT("password_field"),546.25f,421.2f,187.5f,34.7f,Field(PasswordBox,true));
     // r389 (Stefan 16.10, our Login button next to the client's): AccountLoginLoginButton is 220 x 45 at
     // BOTTOM 0,170 with the whole 148 x 48 texture area; the visible button (the crop the style draws)
     // is 193 x 28 of it, i.e. x 549.4-730.5, y 524.6-550.9 here - a bit narrower, lower and flatter.
     PlaceThemed(TEXT("login_button"),538.3f,518.5f,206.2f,42.1f, // r407: AccountLoginLoginButton 220 x 45 (x 0.9375), the face where r389 had it
-        Button(TEXT("Login"),FOnClicked::CreateSP(this,&SWowLoginWidget::OnLoginClicked)));
+        LocButton(GlueStr(TEXT("LOGIN"),TEXT("Login")),FOnClicked::CreateSP(this,&SWowLoginWidget::OnLoginClicked)));
     // r286: "Remember Account Name" between the password and Login (after Login in the widget order, so
     // Tab still goes account -> password -> Login). Only the account name is kept, never the password.
     if(GConfig)
@@ -438,53 +453,53 @@ void SWowLoginWidget::Construct(const FArguments& InArgs)
                         GConfig->Flush(false,GGameUserSettingsIni);
                     }
                 })]
-        +SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center).HAlign(HAlign_Left).Padding(4,0,0,0)[Fit(Label(TEXT("Remember Account Name"),10))]);
+        +SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center).HAlign(HAlign_Left).Padding(4,0,0,0)[Fit(LocLabel(GlueStr(TEXT("SAVE_ACCOUNT_NAME"),TEXT("Remember Account Name")),10))]);
     if(bRememberAccountPref && !RememberedAccountPref.IsEmpty() && UsernameBox.IsValid() && UsernameBox->GetText().IsEmpty())
         UsernameBox->SetText(FText::FromString(RememberedAccountPref));
     Place(520,307,240,20,SAssignNew(ModeLabel,STextBlock).Visibility(EVisibility::Collapsed).Justification(ETextJustify::Center)
         .Font_Lambda([this]{return LoginFont(12);}).ColorAndOpacity(FLinearColor::White));
-    PlaceGlue(1140,446,126,26,Button(TEXT("Options"),FOnClicked::CreateLambda([this]{OnOptionsRequested.ExecuteIfBound();return FReply::Handled();})));
-    PlaceGlue(1140,665,126,26,Button(TEXT("Quit"),FOnClicked::CreateLambda([this]{OnExitRequested.ExecuteIfBound();return FReply::Handled();})));
+    PlaceGlue(1140,446,126,26,LocButton(GlueStr(TEXT("OPTIONS"),TEXT("Options")),FOnClicked::CreateLambda([this]{OnOptionsRequested.ExecuteIfBound();return FReply::Handled();})));
+    PlaceGlue(1140,665,126,26,LocButton(GlueStr(TEXT("QUIT"),TEXT("Quit")),FOnClicked::CreateLambda([this]{OnExitRequested.ExecuteIfBound();return FReply::Handled();})));
     // 133 layout units (~200 px at 1080p) below the logo, leaving room for taller custom logos.
     PlaceGlue(16,265,128,25,SNew(SBox).Visibility_Lambda([this]{return bOfflineMode?EVisibility::Collapsed:EVisibility::Visible;})
-        [Button(TEXT("Saved Servers"),FOnClicked::CreateSP(this,&SWowLoginWidget::ToggleServerDrawer))]);
+        [LocButton(CustomStr(TEXT("Saved Servers"),TEXT("服务器列表"),TEXT("伺服器清單")),FOnClicked::CreateSP(this,&SWowLoginWidget::ToggleServerDrawer))]);
     Place(16,295,252,300,SAssignNew(BookmarkDrawer,SBorder).Visibility(EVisibility::Collapsed).Padding(0)
         .BorderImage(FCoreStyle::Get().GetBrush("NoBrush"))
         [BuildServerPanelFrame(SNew(SVerticalBox)
             +SVerticalBox::Slot().AutoHeight().Padding(0,0,0,8)
             [SNew(SHorizontalBox)
-                +SHorizontalBox::Slot().FillWidth(1)[Label(TEXT("Saved Servers"),12)]
+                +SHorizontalBox::Slot().FillWidth(1)[LocLabel(CustomStr(TEXT("Saved Servers"),TEXT("服务器列表"),TEXT("伺服器清單")),12)]
                 +SHorizontalBox::Slot().AutoWidth()[SNew(SBox).WidthOverride(22).HeightOverride(20)
                     [SNew(SButton).ButtonStyle(FCoreStyle::Get(),"NoBorder").ContentPadding(0).HAlign(HAlign_Center).VAlign(VAlign_Center).OnClicked(this,&SWowLoginWidget::ToggleServerDrawer)[Label(TEXT("X"),10)]]]]
             +SVerticalBox::Slot().FillHeight(1)
                 [SNew(SScrollBox).ScrollBarThickness(FVector2D(6,6))
                     +SScrollBox::Slot()[SAssignNew(BookmarkList,SVerticalBox)]]
             +SVerticalBox::Slot().AutoHeight().Padding(0,6,0,0)
-                [SNew(SBox).HeightOverride(37)[Button(TEXT("Edit server address"),FOnClicked::CreateLambda([this]
+                [SNew(SBox).HeightOverride(37)[LocButton(CustomStr(TEXT("Edit server address"),TEXT("编辑服务器地址"),TEXT("編輯伺服器位址")),FOnClicked::CreateLambda([this]
                     {bServerEditorOpen=!bServerEditorOpen;return FReply::Handled();}))]]
             +SVerticalBox::Slot().AutoHeight().Padding(0,4,0,0)
                 [SNew(SVerticalBox).Visibility_Lambda([this]{return bServerEditorOpen?EVisibility::Visible:EVisibility::Collapsed;})
                     +SVerticalBox::Slot().AutoHeight()[Field(ServerBox,false)]
                     +SVerticalBox::Slot().AutoHeight().Padding(0,4,0,0)
-                        [SNew(SBox).HeightOverride(37)[Button(TEXT("Save Server"),FOnClicked::CreateSP(this,&SWowLoginWidget::SaveServer))]]])]);
+                        [SNew(SBox).HeightOverride(37)[LocButton(CustomStr(TEXT("Save Server"),TEXT("保存服务器"),TEXT("儲存伺服器")),FOnClicked::CreateSP(this,&SWowLoginWidget::SaveServer))]]])]);
     ServerBox->SetFont(LoginFont(10));
     // Version/background selection lives in Options alongside HD artwork.
-    auto Link=[&](const TCHAR* Name,float Y,TFunction<FString()> Url)
+    auto Link=[&](TFunction<FString()> GetText,float Y,TFunction<FString()> Url)
     {
         PlaceGlue(1140,Y,126,26,SNew(SButton).ButtonStyle(&LoginButtonStyle)
             .HAlign(HAlign_Center).VAlign(VAlign_Center).IsEnabled_Lambda([Url]{return IsWebUrl(Url());})
             .OnClicked_Lambda([Url]{const FString Value=Url();if(IsWebUrl(Value))FPlatformProcess::LaunchURL(*Value,nullptr,nullptr);return FReply::Handled();})
-            [GlueCaption(Name)]);
+            [GlueCaption(MoveTemp(GetText))]);
     };
-    PlaceGlue(1140,480,126,26,Button(TEXT("Credits"),FOnClicked::CreateLambda([this]{CreditsPanel->SetVisibility(EVisibility::Visible);return FReply::Handled();})));
-    Link(TEXT("Terms of Use"),514,[this]{return GetTermsUrl();});
-    Link(TEXT("Official Site"),548,[this]{return GetWebsiteUrl();});
-    Link(TEXT("Server Account"),582,[this]{return GetAccountUrl();});
-    Link(TEXT("Project Website"),616,[this]{return ProjectWebsite;});
+    PlaceGlue(1140,480,126,26,LocButton(GlueStr(TEXT("CREDITS"),TEXT("Credits")),FOnClicked::CreateLambda([this]{CreditsPanel->SetVisibility(EVisibility::Visible);return FReply::Handled();})));
+    Link(CustomStr(TEXT("Terms of Use"),TEXT("使用条款"),TEXT("使用條款")),514,[this]{return GetTermsUrl();});
+    Link(GlueStr(TEXT("COMMUNITY_SITE"),TEXT("Official Site")),548,[this]{return GetWebsiteUrl();});
+    Link(GlueStr(TEXT("MANAGE_ACCOUNT"),TEXT("Server Account")),582,[this]{return GetAccountUrl();});
+    Link(CustomStr(TEXT("Project Website"),TEXT("项目网站"),TEXT("專案網站")),616,[this]{return ProjectWebsite;});
     Place(380,140,520,360,SAssignNew(CreditsPanel,SBorder).Visibility(EVisibility::Collapsed)
         .BorderImage(FCoreStyle::Get().GetBrush("GenericWhiteBox")).BorderBackgroundColor(FLinearColor(.02f,.02f,.03f,.98f)).Padding(20)
         [SNew(SVerticalBox)
-            +SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)[Label(TEXT("Credits"),22)]
+            +SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)[LocLabel(GlueStr(TEXT("CREDITS"),TEXT("Credits")),22)]
             +SVerticalBox::Slot().FillHeight(1).Padding(0,16)
                 [SNew(SScrollBox)+SScrollBox::Slot()
                 [SNew(STextBlock).AutoWrapText(true).Font_Lambda([this]{return LoginFont(10);})
@@ -502,7 +517,7 @@ void SWowLoginWidget::Construct(const FArguments& InArgs)
                     "Our implementation is written independently.\n\n"
                     "An independent project; not an official Blizzard client.")))]]
             +SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
-                [SNew(SBox).WidthOverride(130).HeightOverride(27)[Button(TEXT("Close"),FOnClicked::CreateLambda([this]{CreditsPanel->SetVisibility(EVisibility::Collapsed);return FReply::Handled();}))]]]);
+                [SNew(SBox).WidthOverride(130).HeightOverride(27)[LocButton(GlueStr(TEXT("CLOSE"),TEXT("Close")),FOnClicked::CreateLambda([this]{CreditsPanel->SetVisibility(EVisibility::Collapsed);return FReply::Handled();}))]]]);
     Place(16,695,430,20,Label(TEXT("WoWUnreal  |  3.3.5a (12340)"),11));
     Place(870,696,394,18,SNew(STextBlock).Justification(ETextJustify::Right)
         .Text(FText::FromString(TEXT("Login artwork comes from your local data")))
@@ -527,7 +542,7 @@ void SWowLoginWidget::ApplyFieldArt(const TSharedRef<SWowBackdrop>& Backdrop) co
 
 FSlateFontInfo SWowLoginWidget::LoginFont(int32 Size) const
 {
-    auto Font=Fonts.IsInitialized()?Fonts.GetDefaultFont(Size):FCoreStyle::GetDefaultFontStyle("Regular",Size);
+    auto Font=Fonts.IsInitialized()?Fonts.GetDefaultFont(Size):FWowWindowStyle::TitleFont(Size);
     Font.OutlineSettings.OutlineSize=1;
     return Font;
 }

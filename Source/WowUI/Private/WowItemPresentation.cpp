@@ -1,4 +1,5 @@
 #include "WowItemPresentation.h"
+#include "WowLocalizedStrings.h"
 #include "WowColor.h"
 #include "WowClientPreferences.h"
 #include "WowUIManager.h"
@@ -47,7 +48,11 @@ FString FWowItemPresentation::IconPath(uint32 Entry, uint32 DisplayId)
 }
 FString FWowItemPresentation::Money(uint32 Copper)
 {
-    return FString::Printf(TEXT("%ug %us %uc"), Copper / 10000, Copper / 100 % 100, Copper % 100);
+    const FWowLocalizedStrings& Loc = FWowLocalizedStrings::Get();
+    const FString G = Loc.Global(TEXT("GOLD_AMOUNT_SYMBOL"), TEXT("g"));
+    const FString S = Loc.Global(TEXT("SILVER_AMOUNT_SYMBOL"), TEXT("s"));
+    const FString C = Loc.Global(TEXT("COPPER_AMOUNT_SYMBOL"), TEXT("c"));
+    return FString::Printf(TEXT("%u%s %u%s %u%s"), Copper / 10000, *G, Copper / 100 % 100, *S, Copper % 100, *C);
 }
 namespace
 {
@@ -100,10 +105,52 @@ const FItemStatText* ItemStatText(uint32 Type)
         {48,{TEXT("Increases the block value of your shield by %d."),TEXT("Block Value"),false}}};
     return Texts.Find(Type);
 }
-const TCHAR* ItemSchoolName(int32 Index)
+FString ItemSchoolName(int32 Index)
 {
+    static const TCHAR* SchoolKeys[] = {
+        TEXT("SPELL_SCHOOL1_CAP"), TEXT("SPELL_SCHOOL2_CAP"), TEXT("SPELL_SCHOOL3_CAP"),
+        TEXT("SPELL_SCHOOL4_CAP"), TEXT("SPELL_SCHOOL5_CAP"), TEXT("SPELL_SCHOOL6_CAP")
+    };
     static const TCHAR* Schools[] = {TEXT("Holy"),TEXT("Fire"),TEXT("Nature"),TEXT("Frost"),TEXT("Shadow"),TEXT("Arcane")};
-    return Index >= 0 && Index < 6 ? Schools[Index] : TEXT("");
+    return Index >= 0 && Index < 6 ? FWowLocalizedStrings::Get().Global(SchoolKeys[Index], Schools[Index]) : FString();
+}
+FString ItemPrimaryStatLabel(uint32 Type, const TCHAR* Fallback)
+{
+    static const TMap<uint32, const TCHAR*> Keys = {
+        {0, TEXT("ITEM_MOD_MANA_SHORT")}, {1, TEXT("ITEM_MOD_HEALTH_SHORT")},
+        {3, TEXT("ITEM_MOD_AGILITY_SHORT")}, {4, TEXT("ITEM_MOD_STRENGTH_SHORT")},
+        {5, TEXT("ITEM_MOD_INTELLECT_SHORT")}, {6, TEXT("ITEM_MOD_SPIRIT_SHORT")},
+        {7, TEXT("ITEM_MOD_STAMINA_SHORT")}
+    };
+    if (const TCHAR* const* Key = Keys.Find(Type))
+        return FWowLocalizedStrings::Get().Global(*Key, Fallback);
+    return FString(Fallback);
+}
+FString ItemSecondaryStatLine(uint32 Type, int32 Value, const TCHAR* FallbackFmt)
+{
+    static const TMap<uint32, const TCHAR*> Keys = {
+        {12, TEXT("ITEM_MOD_DEFENSE_SKILL_RATING")}, {13, TEXT("ITEM_MOD_DODGE_RATING")},
+        {14, TEXT("ITEM_MOD_PARRY_RATING")}, {15, TEXT("ITEM_MOD_BLOCK_RATING")},
+        {16, TEXT("ITEM_MOD_HIT_MELEE_RATING")}, {17, TEXT("ITEM_MOD_HIT_RANGED_RATING")},
+        {18, TEXT("ITEM_MOD_HIT_SPELL_RATING")}, {19, TEXT("ITEM_MOD_CRIT_MELEE_RATING")},
+        {20, TEXT("ITEM_MOD_CRIT_RANGED_RATING")}, {21, TEXT("ITEM_MOD_CRIT_SPELL_RATING")},
+        {28, TEXT("ITEM_MOD_HASTE_MELEE_RATING")}, {29, TEXT("ITEM_MOD_HASTE_RANGED_RATING")},
+        {30, TEXT("ITEM_MOD_HASTE_SPELL_RATING")}, {31, TEXT("ITEM_MOD_HIT_RATING")},
+        {32, TEXT("ITEM_MOD_CRIT_RATING")}, {35, TEXT("ITEM_MOD_RESILIENCE_RATING")},
+        {36, TEXT("ITEM_MOD_HASTE_RATING")}, {37, TEXT("ITEM_MOD_EXPERTISE_RATING")},
+        {38, TEXT("ITEM_MOD_ATTACK_POWER")}, {39, TEXT("ITEM_MOD_RANGED_ATTACK_POWER")},
+        {40, TEXT("ITEM_MOD_FERAL_ATTACK_POWER")}, {41, TEXT("ITEM_MOD_SPELL_HEALING_DONE")},
+        {42, TEXT("ITEM_MOD_SPELL_DAMAGE_DONE")}, {43, TEXT("ITEM_MOD_MANA_REGENERATION")},
+        {44, TEXT("ITEM_MOD_ARMOR_PENETRATION_RATING")}, {45, TEXT("ITEM_MOD_SPELL_POWER")},
+        {46, TEXT("ITEM_MOD_HEALTH_REGEN")}, {47, TEXT("ITEM_MOD_SPELL_PENETRATION")},
+        {48, TEXT("ITEM_MOD_BLOCK_VALUE")}
+    };
+    const FString EquipPrefix = FWowLocalizedStrings::Get().Global(TEXT("ITEM_SPELL_TRIGGER_ONEQUIP"), TEXT("Equip:")) + TEXT(" ");
+    if (const TCHAR* const* Key = Keys.Find(Type))
+    {
+        return EquipPrefix + FWowLocalizedStrings::Get().FormatGlobal(*Key, FallbackFmt, { FString::FromInt(Value) });
+    }
+    return EquipPrefix + FString(FallbackFmt).Replace(TEXT("%d"), *FString::FromInt(Value));
 }
 const FLinearColor ItemTipGreen = WowColor::FromWow(.12f, 1.f, 0.f);
 const FLinearColor ItemTipGold = WowColor::FromWow(1.f, .82f, 0.f);
@@ -113,15 +160,29 @@ const FLinearColor ItemTipGrey = WowColor::FromWow(.5f, .5f, .5f);
 // Left (slot) and right (armor/weapon type) texts of the 3.3.5 type line.
 void ItemTypeLine(const FWowItemTemplateInfo& Item, FString& Left, FString& Right)
 {
+    static const TCHAR* SlotKeys[]={TEXT(""),TEXT("INVTYPE_HEAD"),TEXT("INVTYPE_NECK"),TEXT("INVTYPE_SHOULDER"),TEXT("INVTYPE_BODY"),TEXT("INVTYPE_CHEST"),TEXT("INVTYPE_WAIST"),TEXT("INVTYPE_LEGS"),TEXT("INVTYPE_FEET"),TEXT("INVTYPE_WRIST"),TEXT("INVTYPE_HAND"),TEXT("INVTYPE_FINGER"),TEXT("INVTYPE_TRINKET"),TEXT("INVTYPE_WEAPON"),TEXT("INVTYPE_SHIELD"),TEXT("INVTYPE_RANGED"),TEXT("INVTYPE_CLOAK"),TEXT("INVTYPE_2HWEAPON"),TEXT("INVTYPE_BAG"),TEXT("INVTYPE_TABARD"),TEXT("INVTYPE_ROBE"),TEXT("INVTYPE_WEAPONMAINHAND"),TEXT("INVTYPE_WEAPONOFFHAND"),TEXT("INVTYPE_HOLDABLE"),TEXT("INVTYPE_AMMO"),TEXT("INVTYPE_THROWN"),TEXT("INVTYPE_RANGEDRIGHT"),TEXT("INVTYPE_QUIVER"),TEXT("INVTYPE_RELIC")};
     static const TCHAR* Slots[]={TEXT(""),TEXT("Head"),TEXT("Neck"),TEXT("Shoulder"),TEXT("Shirt"),TEXT("Chest"),TEXT("Waist"),TEXT("Legs"),TEXT("Feet"),TEXT("Wrist"),TEXT("Hands"),TEXT("Finger"),TEXT("Trinket"),TEXT("One-Hand"),TEXT("Off Hand"),TEXT("Ranged"),TEXT("Back"),TEXT("Two-Hand"),TEXT("Bag"),TEXT("Tabard"),TEXT("Chest"),TEXT("Main Hand"),TEXT("Off Hand"),TEXT("Held In Off-hand"),TEXT("Projectile"),TEXT("Thrown"),TEXT("Ranged"),TEXT("Quiver"),TEXT("Relic")};
     static const TCHAR* Armor[]={TEXT(""),TEXT("Cloth"),TEXT("Leather"),TEXT("Mail"),TEXT("Plate"),TEXT(""),TEXT("Shield"),TEXT("Libram"),TEXT("Idol"),TEXT("Totem"),TEXT("Sigil")};
     static const TCHAR* Weapons[]={TEXT("Axe"),TEXT("Axe"),TEXT("Bow"),TEXT("Gun"),TEXT("Mace"),TEXT("Mace"),TEXT("Polearm"),TEXT("Sword"),TEXT("Sword"),TEXT(""),TEXT("Staff"),TEXT(""),TEXT(""),TEXT("Fist Weapon"),TEXT("Miscellaneous"),TEXT("Dagger"),TEXT("Thrown"),TEXT("Spear"),TEXT("Crossbow"),TEXT("Wand"),TEXT("Fishing Pole")};
-    Left = Item.InventoryType < UE_ARRAY_COUNT(Slots) ? Slots[Item.InventoryType] : TEXT("");
+    const FWowLocalizedStrings& Loc = FWowLocalizedStrings::Get();
+    Left = Item.InventoryType < UE_ARRAY_COUNT(Slots) ? Loc.Global(SlotKeys[Item.InventoryType], Slots[Item.InventoryType]) : FString();
     Right.Reset();
     if (Item.InventoryType == 18 || Item.InventoryType == 0) { Left.Reset(); return; } // bags: "N Slot Bag" line instead
-    if (Item.Class == 4 && Item.SubClass < UE_ARRAY_COUNT(Armor) && Item.InventoryType != 16) Right = Armor[Item.SubClass];
-    else if (Item.Class == 2 && Item.SubClass < UE_ARRAY_COUNT(Weapons)) Right = Weapons[Item.SubClass];
-    else if (Item.Class == 6) Right = Item.SubClass == 2 ? TEXT("Arrow") : Item.SubClass == 3 ? TEXT("Bullet") : TEXT("");
+    if (Item.Class == 4 && Item.InventoryType != 16)
+    {
+        const FString DbcSub = Loc.ItemSubClassName(Item.Class, Item.SubClass);
+        Right = !DbcSub.IsEmpty() ? DbcSub : (Item.SubClass < UE_ARRAY_COUNT(Armor) ? FString(Armor[Item.SubClass]) : FString());
+    }
+    else if (Item.Class == 2)
+    {
+        const FString DbcSub = Loc.ItemSubClassName(Item.Class, Item.SubClass);
+        Right = !DbcSub.IsEmpty() ? DbcSub : (Item.SubClass < UE_ARRAY_COUNT(Weapons) ? FString(Weapons[Item.SubClass]) : FString());
+    }
+    else if (Item.Class == 6)
+    {
+        const FString DbcSub = Loc.ItemSubClassName(Item.Class, Item.SubClass);
+        Right = !DbcSub.IsEmpty() ? DbcSub : (Item.SubClass == 2 ? TEXT("Arrow") : Item.SubClass == 3 ? TEXT("Bullet") : TEXT(""));
+    }
 }
 
 // r378 (Stefan 16.10: "Mail needs to be red because we lack proficiency"): the client colours an
@@ -232,36 +293,44 @@ TArray<FWowItemTooltipLine> FWowItemPresentation::Lines(UWowConnectionManager* C
     }
 
     // Order and wording follow the 3.3.5 GameTooltip item layout (GlobalStrings ITEM_*).
+    const FWowLocalizedStrings& Loc = FWowLocalizedStrings::Get();
     FString DisplayName = Item->Name;
     if (Random && !Random->Name.IsEmpty() && !DisplayName.EndsWith(Random->Name)) DisplayName += TEXT(" ") + Random->Name;
     Add(DisplayName, FWowInventoryManager::GetQualityColor(Item->Quality));
-    if (Item->Flags & 0x8) Add(TEXT("Heroic"), ItemTipGreen);
-    if (Item->Flags & 0x2) Add(TEXT("Conjured Item"));
+    if (Item->Flags & 0x8) Add(Loc.Global(TEXT("ITEM_HEROIC"), TEXT("Heroic")), ItemTipGreen);
+    if (Item->Flags & 0x2) Add(Loc.Global(TEXT("ITEM_CONJURED"), TEXT("Conjured Item")));
     // An owned item that is already bound says so (ITEM_FIELD_FLAGS 0x1 = ITEM_SOULBOUND; Stefan 10.10:
     // an equipped item still read "Binds when equipped").
     if (Instance && (Instance->GetItemFlags() & 0x1))
-        Add(Item->Flags & 0x08000000 ? TEXT("Account Bound") : TEXT("Soulbound"));
-    else if (Item->Flags & 0x08000000) Add(TEXT("Binds to account")); // ITEM_FLAG_BIND_TO_ACCOUNT (heirlooms)
-    else if (Item->Bonding == 1) Add(TEXT("Binds when picked up"));
-    else if (Item->Bonding == 2) Add(TEXT("Binds when equipped"));
-    else if (Item->Bonding == 3) Add(TEXT("Binds when used"));
-    else if (Item->Bonding == 4 || Item->Bonding == 5) Add(TEXT("Quest Item"));
+        Add(Item->Flags & 0x08000000 ? Loc.Global(TEXT("ITEM_ACCOUNTBOUND"), TEXT("Account Bound")) : Loc.Global(TEXT("ITEM_SOULBOUND"), TEXT("Soulbound")));
+    else if (Item->Flags & 0x08000000) Add(Loc.Global(TEXT("ITEM_BIND_TO_ACCOUNT"), TEXT("Binds to account"))); // ITEM_FLAG_BIND_TO_ACCOUNT (heirlooms)
+    else if (Item->Bonding == 1) Add(Loc.Global(TEXT("ITEM_BIND_ON_PICKUP"), TEXT("Binds when picked up")));
+    else if (Item->Bonding == 2) Add(Loc.Global(TEXT("ITEM_BIND_ON_EQUIP"), TEXT("Binds when equipped")));
+    else if (Item->Bonding == 3) Add(Loc.Global(TEXT("ITEM_BIND_ON_USE"), TEXT("Binds when used")));
+    else if (Item->Bonding == 4 || Item->Bonding == 5) Add(Loc.Global(TEXT("ITEM_BIND_QUEST"), TEXT("Quest Item")));
     FString SlotText, TypeText;
     ItemTypeLine(*Item, SlotText, TypeText);
     Add(SlotText, FLinearColor::White, TypeText, ItemTypeUsable(Connection, *Item) ? FLinearColor::White : ItemTipRed); // r378
     if (Item->DamageMax > 0)
     {
-        Add(FString::Printf(TEXT("%d - %d Damage"), FMath::RoundToInt(Item->DamageMin), FMath::RoundToInt(Item->DamageMax)), FLinearColor::White,
-            Item->DelayMs ? FString::Printf(TEXT("Speed %.2f"), Item->DelayMs / 1000.f) : FString());
-        if (Item->DelayMs) Add(FString::Printf(TEXT("(%.1f damage per second)"), ItemDps(*Item)));
+        const FString DamageStr = Loc.FormatGlobal(TEXT("DAMAGE_TEMPLATE"), TEXT("%s - %s Damage"),
+            { FString::FromInt(FMath::RoundToInt(Item->DamageMin)), FString::FromInt(FMath::RoundToInt(Item->DamageMax)) });
+        const FString SpeedStr = Item->DelayMs
+            ? FString::Printf(TEXT("%s %.2f"), *Loc.Global(TEXT("WEAPON_SPEED"), TEXT("Speed")), Item->DelayMs / 1000.f)
+            : FString();
+        Add(DamageStr, FLinearColor::White, SpeedStr);
+        if (Item->DelayMs)
+            Add(Loc.FormatGlobal(TEXT("DPS_TEMPLATE"), TEXT("(%s damage per second)"), { FString::Printf(TEXT("%.1f"), ItemDps(*Item)) }));
     }
-    if (Item->Armor) Add(FString::Printf(TEXT("%u Armor"), Item->Armor));
-    if (Item->Block) Add(FString::Printf(TEXT("%u Block"), Item->Block));
+    if (Item->Armor) Add(Loc.FormatGlobal(TEXT("ARMOR_TEMPLATE"), TEXT("%s Armor"), { FString::Printf(TEXT("%u"), Item->Armor) }));
+    if (Item->Block) Add(Loc.FormatGlobal(TEXT("SHIELD_BLOCK_TEMPLATE"), TEXT("%d Block"), { FString::Printf(TEXT("%u"), Item->Block) }));
     for (const auto& Stat : Item->Stats)
         if (const FItemStatText* Text = ItemStatText(Stat.Key); Text && Text->bPrimary)
-            Add(FString::Printf(TEXT("%c%d %s"), Stat.Value < 0 ? TEXT('-') : TEXT('+'), FMath::Abs(Stat.Value), Text->Line));
+            Add(FString::Printf(TEXT("%c%d %s"), Stat.Value < 0 ? TEXT('-') : TEXT('+'), FMath::Abs(Stat.Value), *ItemPrimaryStatLabel(Stat.Key, Text->Line)));
     for (int32 Index = 0; Index < 6; ++Index)
-        if (Item->Resistances[Index]) Add(FString::Printf(TEXT("+%u %s Resistance"), Item->Resistances[Index], ItemSchoolName(Index)));
+        if (Item->Resistances[Index])
+            Add(Loc.FormatGlobal(TEXT("ITEM_RESIST_SINGLE"), TEXT("+%d %s Resistance"),
+                { FString(TEXT("+")), FString::Printf(TEXT("%u"), Item->Resistances[Index]), ItemSchoolName(Index) }));
     // Random enchantments: primary stats here, rating stats with the other green "Equip:" lines below.
     TArray<FString> RandomEquipLines;
     if (Instance)
@@ -280,14 +349,15 @@ TArray<FWowItemTooltipLine> FWowItemPresentation::Lines(UWowConnectionManager* C
                 {
                     if (const FItemStatText* Text = ItemStatText(Effects->Arg[E]))
                     {
-                        if (Text->bPrimary) Add(FString::Printf(TEXT("%c%d %s"), Amount < 0 ? TEXT('-') : TEXT('+'), FMath::Abs(Amount), Text->Line));
-                        else RandomEquipLines.Add(TEXT("Equip: ") + FString(Text->Line).Replace(TEXT("%d"), *FString::FromInt(Amount)));
+                        if (Text->bPrimary) Add(FString::Printf(TEXT("%c%d %s"), Amount < 0 ? TEXT('-') : TEXT('+'), FMath::Abs(Amount), *ItemPrimaryStatLabel(Effects->Arg[E], Text->Line)));
+                        else RandomEquipLines.Add(ItemSecondaryStatLine(Effects->Arg[E], Amount, Text->Line));
                     }
                 }
                 else if (Effects->Type[E] == 4) // ITEM_ENCHANTMENT_TYPE_RESISTANCE (arg = school, 0 = armor)
                 {
-                    if (Effects->Arg[E] == 0) Add(FString::Printf(TEXT("+%d Armor"), Amount));
-                    else Add(FString::Printf(TEXT("+%d %s Resistance"), Amount, ItemSchoolName(int32(Effects->Arg[E]) - 1)));
+                    if (Effects->Arg[E] == 0) Add(FString::Printf(TEXT("+%d %s"), Amount, *Loc.Global(TEXT("ARMOR"), TEXT("Armor"))));
+                    else Add(Loc.FormatGlobal(TEXT("ITEM_RESIST_SINGLE"), TEXT("+%d %s Resistance"),
+                        { FString(TEXT("+")), FString::FromInt(Amount), ItemSchoolName(int32(Effects->Arg[E]) - 1) }));
                 }
                 else if (Effects->Type[E] != 0 && E == 0)
                 {
@@ -297,32 +367,42 @@ TArray<FWowItemTooltipLine> FWowItemPresentation::Lines(UWowConnectionManager* C
             }
         }
     for (uint32 Color : Item->SocketColors)
-        if (Color) Add(Color == 1 ? TEXT("Meta Socket") : Color == 2 ? TEXT("Red Socket")
-            : Color == 4 ? TEXT("Yellow Socket") : Color == 8 ? TEXT("Blue Socket") : TEXT("Prismatic Socket"));
-    if (Item->ContainerSlots) Add(FString::Printf(TEXT("%u Slot Bag"), Item->ContainerSlots));
-    if (MaxDurability > 0) Add(FString::Printf(TEXT("Durability %d / %d"), FMath::Max(0, Durability), MaxDurability));
-    else if (Item->MaxDurability) Add(FString::Printf(TEXT("Durability %u / %u"), Item->MaxDurability, Item->MaxDurability));
+        if (Color) Add(Color == 1 ? Loc.Global(TEXT("EMPTY_SOCKET_META"), TEXT("Meta Socket"))
+            : Color == 2 ? Loc.Global(TEXT("EMPTY_SOCKET_RED"), TEXT("Red Socket"))
+            : Color == 4 ? Loc.Global(TEXT("EMPTY_SOCKET_YELLOW"), TEXT("Yellow Socket"))
+            : Color == 8 ? Loc.Global(TEXT("EMPTY_SOCKET_BLUE"), TEXT("Blue Socket"))
+            : Loc.Global(TEXT("EMPTY_SOCKET_PRISMATIC"), TEXT("Prismatic Socket")));
+    if (Item->ContainerSlots) Add(Loc.FormatGlobal(TEXT("CONTAINER_SLOTS"), TEXT("%d Slot %s"),
+        { FString::Printf(TEXT("%u"), Item->ContainerSlots), Loc.Global(TEXT("INVTYPE_BAG"), TEXT("Bag")) }));
+    if (MaxDurability > 0) Add(Loc.FormatGlobal(TEXT("DURABILITY_TEMPLATE"), TEXT("Durability %d / %d"),
+        { FString::FromInt(FMath::Max(0, Durability)), FString::FromInt(MaxDurability) }));
+    else if (Item->MaxDurability) Add(Loc.FormatGlobal(TEXT("DURABILITY_TEMPLATE"), TEXT("Durability %d / %d"),
+        { FString::Printf(TEXT("%u"), Item->MaxDurability), FString::Printf(TEXT("%u"), Item->MaxDurability) }));
     if (Item->RequiredLevel > 1)
     {
         const FWowPlayerEntity* Player = Connection ? Connection->PacketHandler.EntityManager.GetLocalPlayer() : nullptr;
         const bool bTooLow = Player && Player->GetLevel() < static_cast<int32>(Item->RequiredLevel);
-        Add(FString::Printf(TEXT("Requires Level %u"), Item->RequiredLevel), bTooLow ? ItemTipRed : FLinearColor::White);
+        Add(Loc.FormatGlobal(TEXT("ITEM_MIN_LEVEL"), TEXT("Requires Level %d"), { FString::Printf(TEXT("%u"), Item->RequiredLevel) }),
+            bTooLow ? ItemTipRed : FLinearColor::White);
     }
     for (const auto& Stat : Item->Stats)
         if (const FItemStatText* Text = ItemStatText(Stat.Key); Text && !Text->bPrimary)
-            Add(TEXT("Equip: ") + FString(Text->Line).Replace(TEXT("%d"), *FString::FromInt(Stat.Value)), ItemTipGreen);
+            Add(ItemSecondaryStatLine(Stat.Key, Stat.Value, Text->Line), ItemTipGreen);
     for (const FString& Line : RandomEquipLines) Add(Line, ItemTipGreen);
     for (int32 Index = 0; Index < 5; ++Index)
         if (Item->SpellIds[Index])
             if (const auto* Spell = FDbcStore::Get().Spells().GetById(Item->SpellIds[Index]))
             {
                 const uint32 Trigger = Item->SpellTriggers[Index];
-                const TCHAR* Prefix = Trigger == 0 ? TEXT("Use: ") : Trigger == 1 ? TEXT("Equip: ") : Trigger == 2 ? TEXT("Chance on hit: ") : TEXT("Use: ");
+                const FString Prefix = (Trigger == 0 ? Loc.Global(TEXT("ITEM_SPELL_TRIGGER_ONUSE"), TEXT("Use:"))
+                    : Trigger == 1 ? Loc.Global(TEXT("ITEM_SPELL_TRIGGER_ONEQUIP"), TEXT("Equip:"))
+                    : Trigger == 2 ? Loc.Global(TEXT("ITEM_SPELL_TRIGGER_ONPROC"), TEXT("Chance on hit:"))
+                    : Loc.Global(TEXT("ITEM_SPELL_TRIGGER_ONUSE"), TEXT("Use:"))) + TEXT(" ");
                 const FString Text = Spell->Description.IsEmpty() ? Spell->SpellName : FWowSpellPresentation::Description(Spell->ID);
                 if (!Text.IsEmpty()) Add(Prefix + Text, ItemTipGreen);
             }
     if (!Item->Description.IsEmpty()) Add(TEXT("\"") + Item->Description + TEXT("\""), ItemTipGold);
-    if (Item->SellPrice) Add(TEXT("Sell Price: ") + Money(Item->SellPrice));
+    if (Item->SellPrice) Add(Loc.Global(TEXT("SELL_PRICE"), TEXT("Sell Price")) + TEXT(": ") + Money(Item->SellPrice));
     return Result;
 }
 
@@ -330,8 +410,9 @@ TArray<FWowItemTooltipLine> FWowItemPresentation::CompareLines(UWowConnectionMan
 {
     // ShoppingTooltip for the equipped item: "Currently Equipped", the item, then the
     // GetItemStatDelta summary of what changes when the hovered item replaces it.
+    const FWowLocalizedStrings& Loc = FWowLocalizedStrings::Get();
     TArray<FWowItemTooltipLine> Result;
-    Result.Add({TEXT("Currently Equipped"), ItemTipGrey});
+    Result.Add({Loc.Global(TEXT("CURRENTLY_EQUIPPED"), TEXT("Currently Equipped")), ItemTipGrey});
     Result.Append(Lines(Connection, EquippedEntry));
     const FWowItemTemplateInfo* New = Info(Connection, NewEntry);
     const FWowItemTemplateInfo* Old = Info(Connection, EquippedEntry);
@@ -342,17 +423,17 @@ TArray<FWowItemTooltipLine> FWowItemPresentation::CompareLines(UWowConnectionMan
     for (const auto& Stat : Old->Stats) Stats.FindOrAdd(Stat.Key) -= Stat.Value;
     for (const auto& Pair : Stats)
         if (Pair.Value != 0)
-            if (const FItemStatText* Text = ItemStatText(Pair.Key)) Deltas.Add({Text->Short, static_cast<float>(Pair.Value)});
+            if (const FItemStatText* Text = ItemStatText(Pair.Key)) Deltas.Add({ItemPrimaryStatLabel(Pair.Key, Text->Short), static_cast<float>(Pair.Value)});
     const float Dps = ItemDps(*New) - ItemDps(*Old);
-    if (FMath::Abs(Dps) >= .05f) Deltas.Add({TEXT("Damage Per Second"), Dps});
+    if (FMath::Abs(Dps) >= .05f) Deltas.Add({Loc.Global(TEXT("ITEM_MOD_DAMAGE_PER_SECOND_SHORT"), TEXT("Damage Per Second")), Dps});
     const int32 Armor = static_cast<int32>(New->Armor) - static_cast<int32>(Old->Armor);
-    if (Armor) Deltas.Add({TEXT("Armor"), static_cast<float>(Armor)});
+    if (Armor) Deltas.Add({Loc.Global(TEXT("ARMOR"), TEXT("Armor")), static_cast<float>(Armor)});
     for (int32 Index = 0; Index < 6; ++Index)
         if (const int32 Resist = static_cast<int32>(New->Resistances[Index]) - static_cast<int32>(Old->Resistances[Index]))
-            Deltas.Add({FString(ItemSchoolName(Index)) + TEXT(" Resistance"), static_cast<float>(Resist)});
+            Deltas.Add({ItemSchoolName(Index) + TEXT(" ") + Loc.Global(TEXT("RESISTANCE_LABEL"), TEXT("Resistance")), static_cast<float>(Resist)});
     if (Deltas.IsEmpty()) return Result;
     Result.Add({TEXT(" "), FLinearColor::White});
-    Result.Add({TEXT("If you replace this item, the following stat changes will occur:"), FLinearColor::White});
+    Result.Add({Loc.Global(TEXT("ITEM_DELTA_DESCRIPTION"), TEXT("If you replace this item, the following stat changes will occur:")), FLinearColor::White});
     for (const auto& Delta : Deltas)
     {
         const bool bFraction = !FMath::IsNearlyEqual(Delta.Value, FMath::RoundToFloat(Delta.Value));

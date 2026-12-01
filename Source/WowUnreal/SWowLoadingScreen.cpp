@@ -1,4 +1,5 @@
 #include "SWowLoadingScreen.h"
+#include "WowWindowStyle.h"
 #include "Widgets/Images/SImage.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
@@ -54,7 +55,7 @@ void SWowLoadingScreen::Construct(const FArguments& InArgs)
             .ColorAndOpacity(FLinearColor(1.0f, 0.82f, 0.22f, 1.0f))
             .ShadowOffset(FVector2D(1.5f, 1.5f))
             .ShadowColorAndOpacity(FLinearColor::Black)
-            .Font(FCoreStyle::GetDefaultFontStyle("Regular", 18))
+            .Font(FWowWindowStyle::TitleFont(18))
         ]
         + SOverlay::Slot()
         .HAlign(HAlign_Center)
