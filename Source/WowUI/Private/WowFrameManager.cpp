@@ -3784,7 +3784,12 @@ void FWowFrameManager::ApplyAnchors(UWidget* Widget, const FWowFrameDef& Def)
 		}
 		else
 		{
+			Slot->SetPosition(FVector2D::ZeroVector);
 			Slot->SetAutoSize(true);
+			// Record parent's canvas origin so children parented to an unanchored 0x0 logical
+			// container (e.g. Combuctor's dummyBag under itemFrame) do not fall back to (0,0)
+			// and double-offset by the parent's absolute screen coordinates.
+			FrameRects.Add(Def.Name, FFrameRect(CanvasOffX, CanvasOffY, 0.f, 0.f));
 		}
 		return;
 	}
@@ -4086,7 +4091,12 @@ void FWowFrameManager::ApplyElementAnchors(UWidget* Widget, UCanvasPanel* Parent
 	// 290-wide box's top-left put short text at the box's left edge. Place the text by its
 	// justification inside that box instead, following the parent's anchor point (the dialog
 	// widens to 320/420 after creation).
-	if (UTextBlock* SizedText = Cast<UTextBlock>(Widget); SizedText && Anchors.Num() == 1 && Width > 0.f && Height <= 0.f)
+	// Also handle single-line fixed-height labels anchored vertically centered (e.g. ReputationBar
+	// FactionName <Size x="135" y="10"/> anchored LEFT): Slate renders CJK glyphs (~16px tall) from
+	// the top of a 10px box, making them hang onto the bottom border unless aligned by their true
+	// measured glyph height around the anchor point.
+	if (UTextBlock* SizedText = Cast<UTextBlock>(Widget); SizedText && Anchors.Num() == 1 && Width > 0.f
+		&& (Height <= 0.f || (Height <= 16.f && FMath::IsNearlyEqual(GetAnchorPointOffset(Anchor.Point, 1.0f, 1.0f).Y, 0.5f))))
 	{
 		const FVector2D Frac = GetAnchorPointOffset(Anchor.Point, 1.0f, 1.0f);
 		// r424: UE 5.8's UTextBlock has no GetJustification() (the property is protected); read it by reflection.
@@ -4108,6 +4118,22 @@ void FWowFrameManager::ApplyElementAnchors(UWidget* Widget, UCanvasPanel* Parent
 		}
 		Slot->SetAlignment(FVector2D(J, Frac.Y));
 		Slot->SetAutoSize(true);
+		return;
+	}
+
+	// Single parent-relative anchor with explicit size: use native Slate canvas anchors so
+	// resizable XML frames created at 0x0 (e.g. CombuctorInventoryTemplate's 17 corner/edge
+	// textures anchored TOPRIGHT/BOTTOMLEFT/BOTTOMRIGHT) automatically follow SetWidth/SetHeight
+	// and expand in the anchored direction when Lua resizes individual edge textures.
+	if (Anchors.Num() == 1 && Anchor.RelativeTo.IsEmpty() && Width > 0.f && Height > 0.f)
+	{
+		const FVector2D ParentFrac = GetAnchorPointOffset(Anchor.RelativePoint, 1.0f, 1.0f);
+		const FVector2D ElemFrac = GetAnchorPointOffset(Anchor.Point, 1.0f, 1.0f);
+		Slot->SetAnchors(FAnchors(ParentFrac.X, ParentFrac.Y));
+		Slot->SetAlignment(ElemFrac);
+		Slot->SetAutoSize(false);
+		Slot->SetPosition(FVector2D(Anchor.OffsetX * UIScale, -Anchor.OffsetY * UIScale));
+		Slot->SetSize(FVector2D(Width * UIScale, Height * UIScale));
 		return;
 	}
 
@@ -4408,13 +4434,16 @@ void FWowFrameManager::CreateLayerContent(UCanvasPanel* Container, const FWowFra
 						? FrameRects[Def.Name]
 						: FFrameRect(0.f, 0.f, EffectiveParentW, EffectiveParentH);
 
-					// Element position within parent canvas (in WoW coords, pre-scale)
+					// Element position within parent canvas (in WoW coords, pre-scale), accounting
+					// for native Slate canvas anchors and alignment when anchored to parent edges.
+					const FAnchors SlotAnchors = TexSlot2->GetAnchors();
+					const FVector2D SlotAlign = TexSlot2->GetAlignment();
 					FVector2D SlotPos = TexSlot2->GetPosition();
 					FVector2D SlotSize = TexSlot2->GetSize();
-					float ElemX = ParentAbsRect.X + SlotPos.X / UIScale;
-					float ElemY = ParentAbsRect.Y + SlotPos.Y / UIScale;
 					float ElemW = SlotSize.X / UIScale;
 					float ElemH = SlotSize.Y / UIScale;
+					float ElemX = ParentAbsRect.X + SlotAnchors.Minimum.X * EffectiveParentW + SlotPos.X / UIScale - SlotAlign.X * ElemW;
+					float ElemY = ParentAbsRect.Y + SlotAnchors.Minimum.Y * EffectiveParentH + SlotPos.Y / UIScale - SlotAlign.Y * ElemH;
 
 					FrameRects.Add(Tex.Name, FFrameRect(ElemX, ElemY, ElemW, ElemH));
 					NoteRegionOwnerAt(Tex.Name, Def.Name, ParentAbsRect.X, ParentAbsRect.Y);
@@ -4647,6 +4676,19 @@ void FWowFrameManager::SetFrameParent(int64 Handle, int64 NewParentHandle)
 			Widget->RemoveFromParent();
 			if (UCanvasPanelSlot* Slot = Target->AddChildToCanvas(Widget))
 				Slot->SetZOrder(static_cast<int32>(Entry->Def.Strata) * 1000 + Entry->Def.FrameLevel);
+		}
+		// If a placed child is reparented into an unanchored 0x0 logical container (e.g. Combuctor's
+		// dummyBag), ensure the container canvas is not collapsed so its children remain visible.
+		if (NewParentHandle >= 0 && Target && Target != RootCanvas.Get())
+		{
+			if (const FFrameEntry* ParentEntry = Frames.Find(NewParentHandle);
+				ParentEntry && ParentEntry->Def.Type == EWowFrameType::Frame
+				&& ParentEntry->Def.Width <= 0.f && ParentEntry->Def.Height <= 0.f
+				&& ParentEntry->Def.Layers.IsEmpty() && !ParentEntry->Def.Backdrop.IsSet()
+				&& IsFrameEffectivelyShown(NewParentHandle))
+			{
+				Target->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+			}
 		}
 		// Anchors are relative to the new parent now.
 		InvalidateFrameRectsRecursive(Handle);
@@ -7982,13 +8024,15 @@ void FWowFrameManager::ShowNativeTooltipForFrame(int64 OwnerHandle)
 	}
 	else if (Name == TEXT("MinimapZoomIn"))
 	{
-		Title = TEXT("Zoom In");
-		DetailLines.Add(TEXT("Show a smaller area in greater detail."));
+		const FWowLocalizedStrings& Loc = FWowLocalizedStrings::Get();
+		Title = Loc.Global(TEXT("ZOOM_IN"), TEXT("Zoom In"));
+		DetailLines.Add(Loc.Global(TEXT("NEWBIE_TOOLTIP_MINIMAP_ZOOMIN"), TEXT("Show a smaller area in greater detail.")));
 	}
 	else if (Name == TEXT("MinimapZoomOut"))
 	{
-		Title = TEXT("Zoom Out");
-		DetailLines.Add(TEXT("Show a larger area around your character."));
+		const FWowLocalizedStrings& Loc = FWowLocalizedStrings::Get();
+		Title = Loc.Global(TEXT("ZOOM_OUT"), TEXT("Zoom Out"));
+		DetailLines.Add(Loc.Global(TEXT("NEWBIE_TOOLTIP_MINIMAP_ZOOMOUT"), TEXT("Show a larger area around your character.")));
 	}
 	else if (Name == TEXT("GameTimeFrame"))
 	{
@@ -13043,6 +13087,7 @@ void FWowFrameManager::ApplyHighlightLayer(int64 Handle, bool bHovered)
 
 void FWowFrameManager::UpdateMouseHover(float ScreenX, float ScreenY)
 {
+	LastMouseScreenPos = FVector2D(ScreenX, ScreenY);
 	int64 NewHover = bMouseInteractionSuppressed ? -1 : HitTestFrames(ScreenX, ScreenY);
 
 	if (NewHover != HoverFrameHandle)
@@ -13386,10 +13431,29 @@ void FWowFrameManager::DispatchClick(int64 Handle, const FString& Button, bool b
 		else if (FrameName == TEXT("MiniMapWorldMapButton") ||
 			FrameName == TEXT("MinimapZoneTextButton"))
 		{
-			const int64 WorldMapHandle = FindFrame(TEXT("WorldMapFrame"));
-			if (WorldMapHandle >= 0)
+			if (EventSystem)
 			{
-				SetFrameVisible(WorldMapHandle, !IsFrameVisible(WorldMapHandle));
+				EventSystem->ExecuteLuaString(TEXT(R"LUA(
+					if ToggleWorldMap then
+						ToggleWorldMap()
+					elseif WorldMapFrame then
+						if WorldMapFrame:IsShown() then
+							WorldMapFrame:Hide()
+						else
+							if SetMapToCurrentZone then SetMapToCurrentZone() end
+							WorldMapFrame:Show()
+							if WorldMapFrame_Update then WorldMapFrame_Update() end
+						end
+					end
+				)LUA"), TEXT("=NativeWorldMapToggle"));
+			}
+			else
+			{
+				const int64 WorldMapHandle = FindFrame(TEXT("WorldMapFrame"));
+				if (WorldMapHandle >= 0)
+				{
+					SetFrameVisible(WorldMapHandle, !IsFrameVisible(WorldMapHandle));
+				}
 			}
 			bHandledNativeChatControl = true;
 		}
@@ -14000,6 +14064,223 @@ bool FWowFrameManager::DispatchReceiveDrag(int64 Handle)
 	}
 
 	return EventSystem->RunFrameScript(Handle, TEXT("OnReceiveDrag"));
+}
+
+FVector2D FWowFrameManager::ScreenToWowTopDown(float ScreenX, float ScreenY) const
+{
+	const float SafeUiScale = UIScale > KINDA_SMALL_NUMBER ? UIScale : 1.0f;
+	const float SafeRawScale = RawViewportScale > KINDA_SMALL_NUMBER ? RawViewportScale : 1.0f;
+	FVector2D DesignPoint(ScreenX / SafeRawScale * SafeUiScale, ScreenY / SafeRawScale * SafeUiScale);
+	if (RootCanvas.IsValid() && GEngine && GEngine->GameViewport && GEngine->GameViewport->Viewport)
+	{
+		const TSharedPtr<SViewport> ViewportWidget = GEngine->GameViewport->GetGameViewportWidget();
+		const FGeometry& CanvasGeometry = RootCanvas->GetCachedGeometry();
+		if (ViewportWidget.IsValid() && CanvasGeometry.GetLocalSize().X > 0.f)
+		{
+			DesignPoint = WowViewportCoordinates::PixelToWidget(FVector2D(ScreenX, ScreenY),
+				GEngine->GameViewport->Viewport->GetSizeXY(), ViewportWidget->GetCachedGeometry(), CanvasGeometry);
+		}
+	}
+	if (FVector2D WindowPos; RootCanvas.IsValid() && FWowUiVrHost::ViewportPixelToWindow(FVector2D(ScreenX, ScreenY), WindowPos))
+	{
+		DesignPoint = RootCanvas->GetCachedGeometry().AbsoluteToLocal(WindowPos);
+	}
+	return DesignPoint / SafeUiScale;
+}
+
+void FWowFrameManager::SetFrameMovable(int64 Handle, bool bMovable)
+{
+	if (Handle < 0) return;
+	if (bMovable) MovableFrameHandles.Add(Handle);
+	else MovableFrameHandles.Remove(Handle);
+}
+
+bool FWowFrameManager::IsFrameMovable(int64 Handle) const
+{
+	return MovableFrameHandles.Contains(Handle);
+}
+
+void FWowFrameManager::SetFrameUserPlaced(int64 Handle, bool bUserPlaced)
+{
+	if (Handle < 0) return;
+	if (bUserPlaced) UserPlacedFrameHandles.Add(Handle);
+	else UserPlacedFrameHandles.Remove(Handle);
+}
+
+bool FWowFrameManager::IsFrameUserPlaced(int64 Handle) const
+{
+	return UserPlacedFrameHandles.Contains(Handle);
+}
+
+void FWowFrameManager::BeginFrameMove(int64 Handle)
+{
+	FFrameEntry* Entry = Frames.Find(Handle);
+	if (!Entry || !Entry->Widget.IsValid()) return;
+	if (Entry->Def.Name.Equals(TEXT("UIParent"), ESearchCase::IgnoreCase)) return;
+
+	FlushDependentLayout();
+	float Left = 0.f, Bottom = 0.f, Right = 0.f, Top = 0.f;
+	const float ScreenH = GetFrameRect(TEXT("UIParent")).H > 0.f ? GetFrameRect(TEXT("UIParent")).H : 768.f;
+	FVector2D FrameTopLeftWow = FVector2D::ZeroVector;
+	FVector2D FrameSizeWow(FMath::Max(1.f, Entry->Def.Width), FMath::Max(1.f, Entry->Def.Height));
+	if (GetFrameScreenRect(Handle, Left, Bottom, Right, Top))
+	{
+		FrameTopLeftWow = FVector2D(Left, ScreenH - Top);
+		FrameSizeWow = FVector2D(FMath::Max(1.f, Right - Left), FMath::Max(1.f, Top - Bottom));
+	}
+	else if (UCanvasPanelSlot* Slot = Cast<UCanvasPanelSlot>(Entry->Widget->Slot))
+	{
+		const float SafeUiScale = UIScale > KINDA_SMALL_NUMBER ? UIScale : 1.0f;
+		FrameTopLeftWow = Slot->GetPosition() / SafeUiScale;
+		if (Slot->GetSize().X > 1.f && Slot->GetSize().Y > 1.f)
+		{
+			FrameSizeWow = Slot->GetSize() / SafeUiScale;
+		}
+	}
+
+	const FVector2D MouseWow = ScreenToWowTopDown(LastMouseScreenPos.X, LastMouseScreenPos.Y);
+	MovingFrameHandle = Handle;
+	MovingGrabOffsetWow = MouseWow - FrameTopLeftWow;
+	MovingFrameSizeWow = FrameSizeWow;
+	UserPlacedFrameHandles.Add(Handle);
+	UE_LOG(LogWowFrame, Log, TEXT("BeginFrameMove '%s' [%lld] origin=(%.1f,%.1f) grab=(%.1f,%.1f) sz=(%.1f,%.1f)"),
+		*Entry->Def.Name, Handle, FrameTopLeftWow.X, FrameTopLeftWow.Y,
+		MovingGrabOffsetWow.X, MovingGrabOffsetWow.Y, FrameSizeWow.X, FrameSizeWow.Y);
+}
+
+void FWowFrameManager::UpdateFrameMove(float ScreenX, float ScreenY)
+{
+	LastMouseScreenPos = FVector2D(ScreenX, ScreenY);
+	if (MovingFrameHandle < 0) return;
+	FFrameEntry* Entry = Frames.Find(MovingFrameHandle);
+	if (!Entry || !Entry->Widget.IsValid() || !IsFrameEffectivelyShown(MovingFrameHandle))
+	{
+		MovingFrameHandle = -1;
+		return;
+	}
+
+	const FFrameRect ScreenRect = GetFrameRect(TEXT("UIParent"));
+	const float ScreenW = ScreenRect.W > 1.f ? ScreenRect.W : 1024.f;
+	const float ScreenH = ScreenRect.H > 1.f ? ScreenRect.H : 768.f;
+	const FVector2D MouseWow = ScreenToWowTopDown(ScreenX, ScreenY);
+
+	float NewX = MouseWow.X - MovingGrabOffsetWow.X;
+	float NewY = MouseWow.Y - MovingGrabOffsetWow.Y;
+	const float KeepVisibleW = FMath::Min(64.f, MovingFrameSizeWow.X);
+	const float KeepVisibleH = FMath::Min(40.f, MovingFrameSizeWow.Y);
+	NewX = FMath::Clamp(NewX, -MovingFrameSizeWow.X + KeepVisibleW, ScreenW - KeepVisibleW);
+	NewY = FMath::Clamp(NewY, 0.f, ScreenH - KeepVisibleH);
+
+	// Clear any render translation from dock/edit layout so anchor position is authoritative.
+	Entry->Widget->SetRenderTranslation(FVector2D::ZeroVector);
+	FWowAnchor NewAnchor;
+	NewAnchor.Point = EWowAnchorPoint::TOPLEFT;
+	NewAnchor.RelativeTo = TEXT("UIParent");
+	NewAnchor.RelativePoint = EWowAnchorPoint::TOPLEFT;
+	NewAnchor.OffsetX = NewX;
+	NewAnchor.OffsetY = -NewY;
+	SetFrameAnchors(MovingFrameHandle, { NewAnchor });
+	FlushDependentLayout();
+}
+
+void FWowFrameManager::EndFrameMove(int64 Handle)
+{
+	if (MovingFrameHandle < 0) return;
+	if (Handle >= 0 && Handle != MovingFrameHandle) return;
+	MovingFrameHandle = -1;
+}
+
+int64 FWowFrameManager::FindDraggableWindowForHit(int64 HitHandle, float ScreenX, float ScreenY) const
+{
+	if (HitHandle < 0) return -1;
+	const FFrameEntry* HitEntry = Frames.Find(HitHandle);
+	if (!HitEntry) return -1;
+	// Never hijack drags on interactive input controls.
+	if (HitEntry->Def.Type == EWowFrameType::Slider ||
+		HitEntry->Def.Type == EWowFrameType::EditBox ||
+		HitEntry->Def.Type == EWowFrameType::CheckButton)
+	{
+		return -1;
+	}
+	const FString& HitName = HitEntry->Def.Name;
+	if (HitName.Contains(TEXT("ActionButton")) || HitName.Contains(TEXT("ItemButton")) ||
+		HitName.Contains(TEXT("Slot")) || HitName.Contains(TEXT("CloseButton")) ||
+		HitName.Contains(TEXT("ScrollBar")) || HitName.Contains(TEXT("Tab")))
+	{
+		return -1;
+	}
+
+	const int64 UIParentHandle = FindFrame(TEXT("UIParent"));
+	const FVector2D MouseWow = ScreenToWowTopDown(ScreenX, ScreenY);
+	const float ScreenH = const_cast<FWowFrameManager*>(this)->GetFrameRect(TEXT("UIParent")).H > 0.f
+		? const_cast<FWowFrameManager*>(this)->GetFrameRect(TEXT("UIParent")).H : 768.f;
+
+	int64 Current = HitHandle;
+	for (int32 Guard = 0; Current >= 0 && Guard < 24; ++Guard)
+	{
+		const FFrameEntry* Entry = Frames.Find(Current);
+		if (!Entry) break;
+		const FString& Name = Entry->Def.Name;
+		const int64 Parent = Entry->ParentHandle;
+		const bool bIsTopWindow = (Parent < 0 || Parent == UIParentHandle);
+		const bool bIsKnownDialog =
+			Name == TEXT("CharacterFrame") || Name == TEXT("SpellBookFrame") ||
+			Name == TEXT("FriendsFrame") || Name == TEXT("QuestLogFrame") ||
+			Name == TEXT("TalentFrame") || Name == TEXT("PlayerTalentFrame") ||
+			Name == TEXT("GuildFrame") || Name == TEXT("MailFrame") ||
+			Name == TEXT("MerchantFrame") || Name == TEXT("BankFrame") ||
+			Name == TEXT("TradeFrame") || Name == TEXT("GossipFrame") ||
+			Name == TEXT("QuestFrame") || Name == TEXT("LootFrame") ||
+			Name == TEXT("DressUpFrame") || Name == TEXT("InterfaceOptionsFrame") ||
+			Name == TEXT("VideoOptionsFrame") || Name == TEXT("AudioOptionsFrame") ||
+			Name == TEXT("KeyBindingFrame") || Name == TEXT("MacroFrame") ||
+			Name == TEXT("AchievementFrame") || Name == TEXT("WorldMapFrame") ||
+			Name.StartsWith(TEXT("ContainerFrame")) || Name.StartsWith(TEXT("CombuctorFrame")) ||
+			Name.StartsWith(TEXT("ModManagementFrame")) || Name.StartsWith(TEXT("BigFoot"));
+		if (bIsKnownDialog || (bIsTopWindow && MovableFrameHandles.Contains(Current)))
+		{
+			// Allow dragging either anywhere on a movable top-level window's frame/header
+			// or within the top 64 WoW units (title bar area) of standard dialog frames.
+			float Left = 0.f, Bottom = 0.f, Right = 0.f, Top = 0.f;
+			if (const_cast<FWowFrameManager*>(this)->GetFrameScreenRect(Current, Left, Bottom, Right, Top))
+			{
+				const float TopY = ScreenH - Top;
+				const float LocalY = MouseWow.Y - TopY;
+				if (MovableFrameHandles.Contains(Current) || LocalY <= 68.f || HitHandle == Current)
+				{
+					return Current;
+				}
+			}
+			return -1;
+		}
+		if (bIsTopWindow) break;
+		Current = Parent;
+	}
+	return -1;
+}
+
+void FWowFrameManager::CollectEffectivelyShownDescendants(int64 Handle, TArray<int64>& OutHandles) const
+{
+	if (Handle < 0) return;
+	TArray<int64> Queue;
+	TSet<int64> Visited;
+	Queue.Add(Handle);
+	Visited.Add(Handle);
+	for (int32 QueueIdx = 0; QueueIdx < Queue.Num(); ++QueueIdx)
+	{
+		const int64 Current = Queue[QueueIdx];
+		for (const auto& Pair : Frames)
+		{
+			if (Pair.Value.ParentHandle != Current) continue;
+			if (Visited.Contains(Pair.Key)) continue;
+			Visited.Add(Pair.Key);
+			if (!Pair.Value.Def.bHidden)
+			{
+				OutHandles.Add(Pair.Key);
+				Queue.Add(Pair.Key);
+			}
+		}
+	}
 }
 
 // ── ScrollFrame Implementation ──────────────────────────────────────────────
@@ -15709,6 +15990,38 @@ void FWowFrameManager::SetActionBarPage(int32 Page)
 bool FWowFrameManager::TogglePlayerBag(int32 BagId, bool bOpenOnly)
 {
     if (!EventSystem || BagId < 0 || BagId > 4) return false;
+    // Allow bag-integration addons (e.g. Combuctor, Bagnon, ArkInventory) to own bag toggling
+    // instead of forcing Blizzard's individual ContainerFrame1..5 windows.
+    EventSystem->ExecuteLuaString(FString::Printf(TEXT(R"LUA(
+        __WowBagAddonHandled = "0"
+        local bag, openOnly = %d, %s
+        local combuctorEnabled = Combuctor and Combuctor.frames and Combuctor.Toggle
+            and (not BigFoot_Config or not BigFoot_Config.BagIntegration or BigFoot_Config.BagIntegration.Enable_BackPack_Integration ~= 0)
+        if combuctorEnabled then
+            -- Close any stray stock ContainerFrame windows so they never overlap Combuctor.
+            for i = 1, 5 do
+                local cf = _G["ContainerFrame" .. i]
+                if cf and cf:IsShown() then pcall(cf.Hide, cf) end
+            end
+            if openOnly then
+                pcall(Combuctor.Show, Combuctor, bag)
+            else
+                pcall(Combuctor.Toggle, Combuctor, bag)
+            end
+            __WowBagAddonHandled = "1"
+        elseif bag == 0 and ToggleBackpack and __WowStockToggleBackpack and ToggleBackpack ~= __WowStockToggleBackpack then
+            pcall(ToggleBackpack)
+            __WowBagAddonHandled = "1"
+        elseif ToggleBag and __WowStockToggleBag and ToggleBag ~= __WowStockToggleBag then
+            pcall(ToggleBag, bag)
+            __WowBagAddonHandled = "1"
+        end
+    )LUA"), BagId, bOpenOnly ? TEXT("true") : TEXT("false")), TEXT("=AddonPlayerBag"));
+    if (EventSystem->GetGlobalString(TEXT("__WowBagAddonHandled")) == TEXT("1"))
+    {
+        return true;
+    }
+
     const int64 Handle = FindFrame(FString::Printf(TEXT("ContainerFrame%d"), BagId+1));
     if (Handle < 0) return false;
     // Native layout reserves frame 1 for the backpack. Stock ToggleBag chooses
@@ -15744,6 +16057,29 @@ bool FWowFrameManager::TogglePlayerBag(int32 BagId, bool bOpenOnly)
 
 void FWowFrameManager::ToggleAllPlayerBags()
 {
+    if (EventSystem)
+    {
+        EventSystem->ExecuteLuaString(TEXT(R"LUA(
+            __WowBagAddonHandled = "0"
+            local combuctorEnabled = Combuctor and Combuctor.frames and Combuctor.Toggle
+                and (not BigFoot_Config or not BigFoot_Config.BagIntegration or BigFoot_Config.BagIntegration.Enable_BackPack_Integration ~= 0)
+            if combuctorEnabled then
+                for i = 1, 5 do
+                    local cf = _G["ContainerFrame" .. i]
+                    if cf and cf:IsShown() then pcall(cf.Hide, cf) end
+                end
+                pcall(Combuctor.Toggle, Combuctor, BACKPACK_CONTAINER or 0)
+                __WowBagAddonHandled = "1"
+            elseif OpenAllBags and __WowStockOpenAllBags and OpenAllBags ~= __WowStockOpenAllBags then
+                pcall(OpenAllBags)
+                __WowBagAddonHandled = "1"
+            end
+        )LUA"), TEXT("=AddonAllPlayerBags"));
+        if (EventSystem->GetGlobalString(TEXT("__WowBagAddonHandled")) == TEXT("1"))
+        {
+            return;
+        }
+    }
     bool bAnyShown = false;
     for (int32 BagId=0; BagId<=4; ++BagId)
         bAnyShown |= IsFrameVisible(FindFrame(FString::Printf(TEXT("ContainerFrame%d"), BagId+1)));

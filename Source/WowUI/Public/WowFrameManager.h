@@ -418,6 +418,21 @@ public:
     void DispatchDragStop(int64 Handle, const FString& Button);
 	bool DispatchReceiveDrag(int64 Handle);
 
+	/** Frame movement (StartMoving / StopMovingOrSizing + standard window header dragging) */
+	void SetFrameMovable(int64 Handle, bool bMovable);
+	bool IsFrameMovable(int64 Handle) const;
+	void SetFrameUserPlaced(int64 Handle, bool bUserPlaced);
+	bool IsFrameUserPlaced(int64 Handle) const;
+	void BeginFrameMove(int64 Handle);
+	void UpdateFrameMove(float ScreenX, float ScreenY);
+	void EndFrameMove(int64 Handle = -1);
+	bool IsAnyFrameMoving() const { return MovingFrameHandle >= 0; }
+	int64 GetMovingFrameHandle() const { return MovingFrameHandle; }
+	int64 FindDraggableWindowForHit(int64 HitHandle, float ScreenX, float ScreenY) const;
+
+	/** Collect effectively visible descendant handles in parent-before-child order for OnShow/OnHide propagation */
+	void CollectEffectivelyShownDescendants(int64 Handle, TArray<int64>& OutHandles) const;
+
 	/** Update mouse hover state — call once per frame from Tick.
 	 *  Dispatches OnEnter/OnLeave events to Lua scripts. */
 	void UpdateMouseHover(float ScreenX, float ScreenY);
@@ -793,4 +808,13 @@ private:
 	TMap<int64, TWeakObjectPtr<class UWowBackdropWidget>> BackdropWidgets;
 	/** Backdrops using the tooltip background texture: always FWowWindowStyle::TooltipBackgroundColor(). */
 	TSet<int64> TooltipBackdrops;
+
+	/** Active frame drag-to-move state (StartMoving / StopMovingOrSizing) */
+	FVector2D ScreenToWowTopDown(float ScreenX, float ScreenY) const;
+	TSet<int64> MovableFrameHandles;
+	TSet<int64> UserPlacedFrameHandles;
+	int64 MovingFrameHandle = -1;
+	FVector2D LastMouseScreenPos = FVector2D::ZeroVector;
+	FVector2D MovingGrabOffsetWow = FVector2D::ZeroVector;
+	FVector2D MovingFrameSizeWow = FVector2D::ZeroVector;
 };

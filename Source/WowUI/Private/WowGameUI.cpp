@@ -527,11 +527,13 @@ void UWowGameUI::ReflowPanels()
         }
         else if(Frames)
         {
+            const int64 PanelHandle=Frames->FindFrame(PanelOrder[I].ToString());
+            if(PanelHandle>=0&&Frames->IsFrameUserPlaced(PanelHandle))continue;
             FVector2D Position=Place.Position;
             if(const auto* Saved=FWowFrameLayout::Positions().Find(PanelOrder[I].ToString()))
                 Position=FWowFrameLayout::ClampPosition(*Saved,OrderedSizes[I]*Place.Scale,ViewSize);
             const float* Measured=SlatePerFrameUnit.Find(PanelOrder[I]);
-            Frames->PlaceDockPanel(Frames->FindFrame(PanelOrder[I].ToString()),Position/(Measured&&*Measured>0.f?*Measured:WowToSlate),Place.Scale);
+            Frames->PlaceDockPanel(PanelHandle,Position/(Measured&&*Measured>0.f?*Measured:WowToSlate),Place.Scale);
         }
     }
 }

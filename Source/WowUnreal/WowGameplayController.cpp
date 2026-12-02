@@ -4015,9 +4015,34 @@ void AWowGameplayController::Tick(float DeltaTime)
                         *SourceName), TEXT("=ActionButtonDragFallback"));
                     if (ConnectionManager->HasCursorPayload()) bUiDragActive = true;
                 }
-                UE_LOG(LogTemp, Log, TEXT("UI drag start '%s': script=%d cursor=%d"), *SourceName, bScript ? 1 : 0,
-                    ConnectionManager && ConnectionManager->HasCursorPayload() ? 1 : 0);
+                if (!bUiDragActive && !DragFrames->IsAnyFrameMoving() &&
+                    (!ConnectionManager || !ConnectionManager->HasCursorPayload()))
+                {
+                    const int64 DraggableWindow = DragFrames->FindDraggableWindowForHit(Source, ActionDragStartPosition.X, ActionDragStartPosition.Y);
+                    if (DraggableWindow >= 0)
+                    {
+                        DragFrames->BeginFrameMove(DraggableWindow);
+                        bUiDragActive = true;
+                    }
+                }
+                UE_LOG(LogTemp, Log, TEXT("UI drag start '%s': script=%d cursor=%d moving=%lld"), *SourceName, bScript ? 1 : 0,
+                    ConnectionManager && ConnectionManager->HasCursorPayload() ? 1 : 0, DragFrames->GetMovingFrameHandle());
             }
+        }
+    }
+    if (UIManager && UIManager->GetFrameManager() && UIManager->GetFrameManager()->IsAnyFrameMoving())
+    {
+        if (bHasSanityLeftMouse && bSanityLeftMouseDown)
+        {
+            float MoveMouseX = 0.0f, MoveMouseY = 0.0f;
+            if (GetMousePosition(MoveMouseX, MoveMouseY))
+            {
+                UIManager->GetFrameManager()->UpdateFrameMove(MoveMouseX, MoveMouseY);
+            }
+        }
+        else
+        {
+            UIManager->GetFrameManager()->EndFrameMove();
         }
     }
     if ((CharacterSheetPreview || DressUpPreview) && PressedLeftMouseFrameHandle >= 0 &&
@@ -7518,6 +7543,14 @@ bool AWowGameplayController::HandleUiMousePress(const FString& Button, int64& Pr
 		{
 			if (FrameManager->IsFrameDragRegistered(Candidate, Button)) { DragFrame = Candidate; break; }
 		}
+		if (DragFrame < 0)
+		{
+			float DragMouseX = 0.0f, DragMouseY = 0.0f;
+			if (GetMousePosition(DragMouseX, DragMouseY))
+			{
+				DragFrame = FrameManager->FindDraggableWindowForHit(HitFrame, DragMouseX, DragMouseY);
+			}
+		}
 	}
 	if (bAllowDragDrop && Button.Equals(TEXT("LeftButton"), ESearchCase::IgnoreCase) &&
         (HitActionSlot >= 0 || DragFrame >= 0))
@@ -7540,7 +7573,8 @@ bool AWowGameplayController::HandleUiMousePress(const FString& Button, int64& Pr
 			if (FrameName.Equals(TEXT("CharacterMicroButton"), ESearchCase::IgnoreCase)
 				|| FrameName.Equals(TEXT("AchievementMicroButton"), ESearchCase::IgnoreCase)
 				|| FrameName.Equals(TEXT("CharacterFrameCloseButton"), ESearchCase::IgnoreCase)
-				|| FrameName.Equals(TEXT("MiniMapWorldMapButton"), ESearchCase::IgnoreCase))
+				|| FrameName.Equals(TEXT("MiniMapWorldMapButton"), ESearchCase::IgnoreCase)
+				|| FrameName.Equals(TEXT("MinimapZoneTextButton"), ESearchCase::IgnoreCase))
 			{
 				return true;
 			}
@@ -7624,7 +7658,7 @@ bool AWowGameplayController::HandleUiMouseRelease(const FString& Button, int64& 
 		return true;
 	}
 	if (Button.Equals(TEXT("LeftButton"), ESearchCase::IgnoreCase) &&
-		WasReleasedOverNamed(TEXT("MiniMapWorldMapButton")))
+		(WasReleasedOverNamed(TEXT("MiniMapWorldMapButton")) || WasReleasedOverNamed(TEXT("MinimapZoneTextButton"))))
 	{
 		OnToggleMap();
 		return true;
@@ -7949,6 +7983,7 @@ void AWowGameplayController::OnLeftClickReleased()
                     *FrameManager->GetFrameName(Receiver), AddonSlot + 1);
             }
         }
+        FrameManager->EndFrameMove();
         FrameManager->DispatchDragStop(PressedLeftMouseFrameHandle, TEXT("LeftButton"));
 		if (PressedLeftMouseFrameHandle >= 0)
 		{
@@ -7959,6 +7994,10 @@ void AWowGameplayController::OnLeftClickReleased()
 		PendingUiDragFrame = -1;
 		bUiDragActive = false;
 		return;
+	}
+	if (UIManager && UIManager->GetFrameManager())
+	{
+		UIManager->GetFrameManager()->EndFrameMove();
 	}
 	PendingActionDragSlot = -1;
 	PendingUiDragFrame = -1;
@@ -16872,15 +16911,39 @@ local ok, err = pcall(function()
         if not loaded then error("LoadAddOn: " .. tostring(reason)) end
     end
     if not AchievementFrame_ToggleAchievementFrame then error("AchievementFrame_ToggleAchievementFrame missing after loading") end
+    if AchievementFrame and not AchievementFrame.numTabs and PanelTemplates_SetNumTabs then
+        PanelTemplates_SetNumTabs(AchievementFrame, 2)
+    end
+    if AchievementFrameCategoriesContainer and not AchievementFrameCategoriesContainer.buttons and AchievementFrameCategories_OnLoad then
+        pcall(AchievementFrameCategories_OnLoad, AchievementFrameCategories)
+    end
+    if AchievementFrameAchievementsContainer and not AchievementFrameAchievementsContainer.buttons and AchievementFrameAchievements_OnLoad then
+        pcall(AchievementFrameAchievements_OnLoad, AchievementFrameAchievements)
+    end
     AchievementFrame_ToggleAchievementFrame()
 end)
-if not ok then __WowAchievementLoad = tostring(err) end
+if not ok then
+    __WowAchievementLoad = tostring(err)
+    if AchievementFrame and AchievementFrame.Hide then pcall(AchievementFrame.Hide, AchievementFrame) end
+end
 )LUA"), TEXT("=ToggleAchievementFrame"));
 		const FString AchError = AchEvents->GetGlobalString(TEXT("__WowAchievementLoad"));
-		if (AchError.IsEmpty() && UIManager->GetFrameManager()->FindFrame(TEXT("AchievementFrame")) >= 0)
+		const int64 AchFrameHandle = UIManager->GetFrameManager()->FindFrame(TEXT("AchievementFrame"));
+		if (AchError.IsEmpty() && AchFrameHandle >= 0)
 		{
+			// Strict mutual exclusion: never show native SWowAchievementFrame on top of Blizzard_AchievementUI.
+			if (AchievementWidget.IsValid() && AchievementWidget->IsOpen())
+			{
+				AchievementWidget->Close();
+			}
 			ReleaseGameplayMouseLookForModalUi();
 			return;
+		}
+		// Strict mutual exclusion: if Blizzard_AchievementUI failed mid-open, hide its half-drawn frame
+		// before opening the native window so two layers never stack on top of each other.
+		if (AchFrameHandle >= 0)
+		{
+			UIManager->GetFrameManager()->SetFrameVisible(AchFrameHandle, false);
 		}
 		UE_LOG(LogWowGameplay, Warning, TEXT("Blizzard_AchievementUI did not open (%s); using the native achievement window"), *AchError);
 	}

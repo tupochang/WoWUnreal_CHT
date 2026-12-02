@@ -600,6 +600,46 @@ void UWowUIManager::LoadUI(FMpqManager* Mpq, FWowAssetCache* AssetCache)
 		FWowAddonSettings::Reload();
 	}
 
+	// Ensure WorldMapFrame player arrow frames exist BEFORE addons (e.g. Mapster) load,
+	// and hook WorldMapFrame:Show so FrameXML map tiles always load when shown by any addon.
+#if HAS_LUA
+	if (LuaVM && LuaVM->IsInitialized())
+	{
+		LuaVM->ExecuteString(R"LUA(
+			if not __WowStockToggleBag and ToggleBag then __WowStockToggleBag = ToggleBag end
+			if not __WowStockToggleBackpack and ToggleBackpack then __WowStockToggleBackpack = ToggleBackpack end
+			if not __WowStockOpenAllBags and OpenAllBags then __WowStockOpenAllBags = OpenAllBags end
+			if not GetItemFamily then
+				function GetItemFamily(item)
+					if not item then return nil end
+					return 0
+				end
+			end
+			if not PlayerArrowFrame and CreateFrame then
+				PlayerArrowFrame = CreateFrame("Model", "PlayerArrowFrame", WorldMapButton or UIParent)
+				if PlayerArrowFrame then PlayerArrowFrame:Hide() end
+			end
+			if not PlayerArrowEffectFrame and CreateFrame then
+				PlayerArrowEffectFrame = CreateFrame("Model", "PlayerArrowEffectFrame", WorldMapButton or UIParent)
+				if PlayerArrowEffectFrame then PlayerArrowEffectFrame:Hide() end
+			end
+			if WorldMapFrame and not WorldMapFrame.__wowTileHooked then
+				WorldMapFrame.__wowTileHooked = true
+				local origShow = WorldMapFrame.Show
+				if origShow then
+					WorldMapFrame.Show = function(self, ...)
+						if SetMapToCurrentZone and (not GetMapInfo or not GetMapInfo()) then
+							pcall(SetMapToCurrentZone)
+						end
+						origShow(self, ...)
+						if WorldMapFrame_Update then pcall(WorldMapFrame_Update) end
+					end
+				end
+			end
+		)LUA", "PreAddonWorldMapCompat");
+	}
+#endif
+
 	// 2. Load startup addons (Blizzard + user addons) in dependency order.
 	// Each addon fires ADDON_LOADED(addonName) as it finishes loading.
 	// Each addon fires ADDON_LOADED(addonName) after loading
@@ -922,6 +962,12 @@ R"LUA(
                                 local ok = pcall(origOpen, panel)
                                 local shown = InterfaceOptionsFramePanelContainer and InterfaceOptionsFramePanelContainer.displayedPanel
                                 if shown then HideAllInterfacePanels(shown) end
+                                if InterfaceOptionsFrameCategoriesList and InterfaceOptionsFrameCategories and InterfaceOptionsFrameCategories:IsShown() then
+                                    InterfaceOptionsFrameCategoriesList:Show()
+                                end
+                                if InterfaceOptionsFrameAddOnsList and InterfaceOptionsFrameAddOns and InterfaceOptionsFrameAddOns:IsShown() then
+                                    InterfaceOptionsFrameAddOnsList:Show()
+                                end
                                 if InterfaceOptionsFrameCategories_Update then pcall(InterfaceOptionsFrameCategories_Update) end
                                 if InterfaceOptionsFrameAddOns_Update then pcall(InterfaceOptionsFrameAddOns_Update) end
                                 return ok

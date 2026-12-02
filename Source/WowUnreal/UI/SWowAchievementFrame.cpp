@@ -1,5 +1,6 @@
 #include "SWowAchievementFrame.h"
 #include "WowColor.h"
+#include "WowLocalizedStrings.h"
 #include "WowWindowStyle.h"
 #include "WowRetainedSlateBrush.h"
 #include "WowUIManager.h"
@@ -247,7 +248,8 @@ void SWowAchievementFrame::Rebuild()
             ]
         ];
     };
-    AddCategory(0, TEXT("Summary"), false);
+    const FWowLocalizedStrings& Loc = FWowLocalizedStrings::Get();
+    AddCategory(0, Loc.Global(TEXT("ACHIEVEMENT_SUMMARY_CATEGORY"), TEXT("Summary")), false);
     for (const FDbcStore::FAchievementCategory* Category : Top)
     {
         AddCategory(Category->Id, Category->Name, false);
@@ -265,7 +267,7 @@ void SWowAchievementFrame::Rebuild()
     if (SelectedCategory == 0)
     {
         List->AddSlot().Padding(FMargin(4 * Scale, 2 * Scale))
-        [ SNew(STextBlock).Text(FText::FromString(TEXT("Recent Achievements"))).Font(Fnt(14)).ColorAndOpacity(Gold()) ];
+        [ SNew(STextBlock).Text(FText::FromString(Loc.Global(TEXT("LATEST_UNLOCKED_ACHIEVEMENTS"), TEXT("Recent Achievements")))).Font(Fnt(14)).ColorAndOpacity(Gold()) ];
         TArray<TPair<uint32, uint32>> Recent;
         if (Completed)
             for (const TPair<uint32, uint32>& Done : *Completed)
@@ -275,9 +277,9 @@ void SWowAchievementFrame::Rebuild()
             List->AddSlot().Padding(FMargin(2 * Scale))[ AchievementRow(Recent[Index].Key) ];
         if (Recent.Num() == 0)
             List->AddSlot().Padding(FMargin(8 * Scale))
-            [ SNew(STextBlock).Text(FText::FromString(Completed && Completed->Num() ? TEXT("") : TEXT("No achievements earned yet."))).Font(Fnt(12)).ColorAndOpacity(Grey()) ];
+            [ SNew(STextBlock).Text(FText::FromString(Completed && Completed->Num() ? TEXT("") : FWowLocalizedStrings::CustomUi(TEXT("No achievements earned yet."), TEXT("尚未获得任何成就。"), TEXT("尚未獲得任何成就。")))).Font(Fnt(12)).ColorAndOpacity(Grey()) ];
         List->AddSlot().Padding(FMargin(4 * Scale, 10 * Scale, 4 * Scale, 2 * Scale))
-        [ SNew(STextBlock).Text(FText::FromString(TEXT("Progress Overview"))).Font(Fnt(14)).ColorAndOpacity(Gold()) ];
+        [ SNew(STextBlock).Text(FText::FromString(FWowLocalizedStrings::CustomUi(TEXT("Progress Overview"), TEXT("进度概览"), TEXT("進度概覽")))).Font(Fnt(14)).ColorAndOpacity(Gold()) ];
         for (const FDbcStore::FAchievementCategory* Category : Top)
         {
             int32 Total = 0, Done = 0;
@@ -304,7 +306,7 @@ void SWowAchievementFrame::Rebuild()
         for (uint32 Id : Ids) List->AddSlot().Padding(FMargin(2 * Scale))[ AchievementRow(Id) ];
         if (Ids.Num() == 0)
             List->AddSlot().Padding(FMargin(8 * Scale))
-            [ SNew(STextBlock).Text(FText::FromString(TEXT("Choose a sub-category."))).Font(Fnt(12)).ColorAndOpacity(Grey()) ];
+            [ SNew(STextBlock).Text(FText::FromString(FWowLocalizedStrings::CustomUi(TEXT("Choose a sub-category."), TEXT("请选择子分类。"), TEXT("請選擇子分類。")))).Font(Fnt(12)).ColorAndOpacity(Grey()) ];
     }
 
     Root->SetContent(
@@ -315,10 +317,10 @@ void SWowAchievementFrame::Rebuild()
             [
                 SNew(SHorizontalBox)
                 + SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)
-                [ SNew(STextBlock).Text(FText::FromString(TEXT("Achievements"))).Font(Fnt(18)).ColorAndOpacity(Gold())
+                [ SNew(STextBlock).Text(FText::FromString(Loc.Global(TEXT("ACHIEVEMENT_TITLE"), TEXT("Achievements")))).Font(Fnt(18)).ColorAndOpacity(Gold())
                   .ShadowOffset(FVector2D(1, 1)).ShadowColorAndOpacity(FLinearColor::Black) ]
                 + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0, 0, 12 * Scale, 0))
-                [ SNew(STextBlock).Text(FText::FromString(FString::Printf(TEXT("Achievement Points: %u"), TotalPoints()))).Font(Fnt(14))
+                [ SNew(STextBlock).Text(FText::FromString(FString::Printf(TEXT("%s: %u"), *FWowLocalizedStrings::CustomUi(TEXT("Achievement Points"), TEXT("成就点数"), TEXT("成就點數")), TotalPoints()))).Font(Fnt(14))
                   .ColorAndOpacity(FLinearColor::White).ShadowOffset(FVector2D(1, 1)).ShadowColorAndOpacity(FLinearColor::Black) ]
                 + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
                 [

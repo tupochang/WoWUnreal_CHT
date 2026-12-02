@@ -572,13 +572,29 @@ static int LF_Show(lua_State* L)
 
 	FWowLuaContext* Ctx = WowLuaApi::GetContext(L);
 	int64 Handle = GetFrameHandle(L);
+	const bool bWasEffectivelyShown = Ctx && Ctx->FrameManager && Ctx->FrameManager->IsFrameEffectivelyShown(Handle);
 	if (Ctx && Ctx->FrameManager)
 	{
 		Ctx->FrameManager->SetFrameVisible(Handle, true);
 	}
+	const bool bNowEffectivelyShown = Ctx && Ctx->FrameManager && Ctx->FrameManager->IsFrameEffectivelyShown(Handle);
 	if (Ctx && Ctx->EventSystem)
 	{
 		Ctx->EventSystem->RunFrameScript(Handle, TEXT("OnShow"));
+		// WoW propagates OnShow to all effectively visible descendants when a parent transitions hidden -> shown.
+		// Addons such as Combuctor (ItemFrame:OnShow -> Regenerate) and Blizzard InterfaceOptionsFrame rely on this.
+		if (!bWasEffectivelyShown && bNowEffectivelyShown && Ctx->FrameManager)
+		{
+			TArray<int64> Descendants;
+			Ctx->FrameManager->CollectEffectivelyShownDescendants(Handle, Descendants);
+			for (int64 DescHandle : Descendants)
+			{
+				if (Ctx->FrameManager->IsFrameEffectivelyShown(DescHandle))
+				{
+					Ctx->EventSystem->RunFrameScript(DescHandle, TEXT("OnShow"));
+				}
+			}
+		}
 	}
 	return 0;
 }
@@ -610,6 +626,12 @@ static int LF_Hide(lua_State* L)
 	// (Binder:OnHide -> LibKeyBound:Set(nil) -> binder:Hide()), which recursed until the C stack ran
 	// out, so the binder never worked and binding mode could not bind any key.
 	const bool bWasShown = Ctx && Ctx->FrameManager && Ctx->FrameManager->IsFrameVisible(Handle);
+	const bool bWasEffectivelyShown = Ctx && Ctx->FrameManager && Ctx->FrameManager->IsFrameEffectivelyShown(Handle);
+	TArray<int64> DescendantsToHide;
+	if (bWasEffectivelyShown && Ctx && Ctx->FrameManager)
+	{
+		Ctx->FrameManager->CollectEffectivelyShownDescendants(Handle, DescendantsToHide);
+	}
 	if (Ctx && Ctx->FrameManager)
 	{
 		Ctx->FrameManager->SetFrameVisible(Handle, false);
@@ -617,6 +639,10 @@ static int LF_Hide(lua_State* L)
 	if (bWasShown && Ctx->EventSystem)
 	{
 		Ctx->EventSystem->RunFrameScript(Handle, TEXT("OnHide"));
+		for (int64 DescHandle : DescendantsToHide)
+		{
+			Ctx->EventSystem->RunFrameScript(DescHandle, TEXT("OnHide"));
+		}
 	}
 	// r406 (Stefan 16.10: a bag button's tooltip never went away): a hidden tooltip has no owner, as
 	// in the client. The owner stayed, so GameTooltip:IsOwned(bagButton) kept answering yes and the
@@ -2333,7 +2359,24 @@ static int LF_EnableMouseWheel(lua_State* L)
 // frame:SetMovable(movable)
 static int LF_SetMovable(lua_State* L)
 {
+	FWowLuaContext* Ctx = WowLuaApi::GetContext(L);
+	const int64 Handle = GetFrameHandle(L);
+	const bool bMovable = lua_isnoneornil(L, 2) ? false : (lua_toboolean(L, 2) != 0);
+	if (Ctx && Ctx->FrameManager && Handle >= 0)
+	{
+		Ctx->FrameManager->SetFrameMovable(Handle, bMovable);
+	}
 	return 0;
+}
+
+// frame:IsMovable()
+static int LF_IsMovable(lua_State* L)
+{
+	FWowLuaContext* Ctx = WowLuaApi::GetContext(L);
+	const int64 Handle = GetOptionalFrameHandle(L);
+	const bool bMovable = Ctx && Ctx->FrameManager && Handle >= 0 && Ctx->FrameManager->IsFrameMovable(Handle);
+	lua_pushboolean(L, bMovable ? 1 : 0);
+	return 1;
 }
 
 // frame:SetResizable(resizable)
@@ -5559,8 +5602,27 @@ static int LF_RegisterForDrag(lua_State* L)
 }
 
 // frame:StartMoving / StopMovingOrSizing
-static int LF_StartMoving(lua_State* L) { return 0; }
-static int LF_StopMovingOrSizing(lua_State* L) { return 0; }
+static int LF_StartMoving(lua_State* L)
+{
+	FWowLuaContext* Ctx = WowLuaApi::GetContext(L);
+	const int64 Handle = GetFrameHandle(L);
+	if (Ctx && Ctx->FrameManager && Handle >= 0)
+	{
+		Ctx->FrameManager->BeginFrameMove(Handle);
+	}
+	return 0;
+}
+
+static int LF_StopMovingOrSizing(lua_State* L)
+{
+	FWowLuaContext* Ctx = WowLuaApi::GetContext(L);
+	const int64 Handle = GetOptionalFrameHandle(L);
+	if (Ctx && Ctx->FrameManager)
+	{
+		Ctx->FrameManager->EndFrameMove(Handle);
+	}
+	return 0;
+}
 
 // ── Fixed Frame API Methods ───────────────────────────────────────────────────────
 
@@ -6360,6 +6422,7 @@ static const luaL_Reg FrameMethods[] =
 	{"EnableKeyboard", LF_EnableKeyboard},
 	{"EnableMouseWheel", LF_EnableMouseWheel},
 	{"SetMovable", LF_SetMovable},
+	{"IsMovable", LF_IsMovable},
 	{"SetResizable", LF_SetResizable},
 	{"SetClampedToScreen", LF_SetClampedToScreen},
 	{"RegisterForDrag", LF_RegisterForDrag},
@@ -6536,8 +6599,19 @@ static const luaL_Reg FrameMethods[] =
 		return 2;
 	}},
 	{"CanChangeProtectedState", [](lua_State* L) -> int { lua_pushboolean(L, 1); return 1; }},
-	{"SetUserPlaced", [](lua_State* L) -> int { return 0; }},
-	{"IsUserPlaced", [](lua_State* L) -> int { lua_pushboolean(L, 0); return 1; }},
+	{"SetUserPlaced", [](lua_State* L) -> int {
+		FWowLuaContext* Ctx = WowLuaApi::GetContext(L);
+		const int64 Handle = GetOptionalFrameHandle(L);
+		const bool bUserPlaced = !lua_isnoneornil(L, 2) && (lua_toboolean(L, 2) != 0);
+		if (Ctx && Ctx->FrameManager && Handle >= 0) Ctx->FrameManager->SetFrameUserPlaced(Handle, bUserPlaced);
+		return 0;
+	}},
+	{"IsUserPlaced", [](lua_State* L) -> int {
+		FWowLuaContext* Ctx = WowLuaApi::GetContext(L);
+		const int64 Handle = GetOptionalFrameHandle(L);
+		lua_pushboolean(L, (Ctx && Ctx->FrameManager && Handle >= 0 && Ctx->FrameManager->IsFrameUserPlaced(Handle)) ? 1 : 0);
+		return 1;
+	}},
 	{"SetDontSavePosition", [](lua_State* L) -> int { return 0; }},
 	{"SetMaxResize", [](lua_State* L) -> int { return 0; }},
 	{"SetMinResize", [](lua_State* L) -> int { return 0; }},

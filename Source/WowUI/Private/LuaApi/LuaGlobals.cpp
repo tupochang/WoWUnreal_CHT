@@ -1,4 +1,5 @@
 #include "LuaApiRegistry.h"
+#include <cmath>
 
 #if __has_include("lua.h")
 extern "C" {
@@ -560,14 +561,28 @@ static int L_tostringall(lua_State* L)
     return n;
 }
 
+// ─── Degree-based global trig functions (WoW 3.3.5a convention) ────────────────
+// In WoW Lua, math.sin/cos/tan/asin/acos/atan/atan2 use RADIANS, whereas the global
+// sin/cos/tan/asin/acos/atan/atan2 functions use DEGREES. Addons like SexyMap and
+// LibDBIcon rely on degree-based global trig to place minimap buttons cleanly.
+static constexpr double kWowDegToRad = 3.14159265358979323846 / 180.0;
+static constexpr double kWowRadToDeg = 180.0 / 3.14159265358979323846;
+
+static int L_wow_sin(lua_State* L)   { lua_pushnumber(L, std::sin(luaL_checknumber(L, 1) * kWowDegToRad)); return 1; }
+static int L_wow_cos(lua_State* L)   { lua_pushnumber(L, std::cos(luaL_checknumber(L, 1) * kWowDegToRad)); return 1; }
+static int L_wow_tan(lua_State* L)   { lua_pushnumber(L, std::tan(luaL_checknumber(L, 1) * kWowDegToRad)); return 1; }
+static int L_wow_asin(lua_State* L)  { lua_pushnumber(L, std::asin(luaL_checknumber(L, 1)) * kWowRadToDeg); return 1; }
+static int L_wow_acos(lua_State* L)  { lua_pushnumber(L, std::acos(luaL_checknumber(L, 1)) * kWowRadToDeg); return 1; }
+static int L_wow_atan(lua_State* L)  { lua_pushnumber(L, std::atan(luaL_checknumber(L, 1)) * kWowRadToDeg); return 1; }
+static int L_wow_atan2(lua_State* L) { lua_pushnumber(L, std::atan2(luaL_checknumber(L, 1), luaL_checknumber(L, 2)) * kWowRadToDeg); return 1; }
+
 // ─── Math aliases ───────────────────────────────────────────────────────────────
 static void RegisterMathAliases(lua_State* L)
 {
-    // WoW provides these as global aliases for math.* functions
+    // WoW provides these as global aliases for math.* functions (non-trig)
     const char* aliases[] = {
         "abs", "ceil", "floor", "max", "min", "mod", "fmod", "random",
-        "sqrt", "sin", "cos", "tan", "atan", "atan2", "pow", "log", "exp",
-        "deg", "rad", nullptr
+        "sqrt", "pow", "log", "exp", "deg", "rad", nullptr
     };
 
     for (int i = 0; aliases[i]; i++)
@@ -585,6 +600,15 @@ static void RegisterMathAliases(lua_State* L)
         else
             lua_pop(L, 1);
     }
+
+    // Degree-based global trig functions (distinct from radian math.*)
+    lua_register(L, "sin", L_wow_sin);
+    lua_register(L, "cos", L_wow_cos);
+    lua_register(L, "tan", L_wow_tan);
+    lua_register(L, "asin", L_wow_asin);
+    lua_register(L, "acos", L_wow_acos);
+    lua_register(L, "atan", L_wow_atan);
+    lua_register(L, "atan2", L_wow_atan2);
 
     // Add math constants
     lua_getglobal(L, "math");
