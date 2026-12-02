@@ -29,6 +29,7 @@
 #include "Engine/Texture2D.h"
 #include "Materials/MaterialInterface.h"
 #include "WowFontManager.h"
+#include "WowLocalizedStrings.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Rendering/SlateRenderer.h"
 #include "Fonts/FontMeasure.h"
@@ -319,7 +320,7 @@ void SWowQuestDialog::RefreshContent()
             [
                 SNew(SButton)
                 .ButtonStyle(FWowNativeWidgetStyle::TextChoice())
-                .HAlign(HAlign_Left)
+                .HAlign(HAlign_Fill)
                 .ContentPadding(0)
                 .OnClicked_Lambda([this, OptionId]() { return OnGossipOptionClicked(OptionId); })
                 [
@@ -373,7 +374,7 @@ void SWowQuestDialog::RefreshContent()
             [
                 SNew(SButton)
                 .ButtonStyle(FWowNativeWidgetStyle::TextChoice())
-                .HAlign(HAlign_Left)
+                .HAlign(HAlign_Fill)
                 .ContentPadding(0)
                 .OnClicked_Lambda([this, QuestId, QuestIcon]() { return OnQuestListItemClicked(QuestId, QuestIcon); })
                 [
@@ -396,7 +397,7 @@ void SWowQuestDialog::RefreshContent()
         .AutoWidth()
         [
             SNew(SButton).ButtonStyle(FWowWindowStyle::Button()).HAlign(HAlign_Center).VAlign(VAlign_Center).ContentPadding(0).TextStyle(PanelButtonTextStyle())
-            .Text(FText::FromString(TEXT("Goodbye")))
+            .Text(FText::FromString(FWowLocalizedStrings::Get().Global(TEXT("GOODBYE"), TEXT("Goodbye"))))
             .OnClicked(this, &SWowQuestDialog::OnDeclineClicked)
         ];
         ArrangeButtons(true);
@@ -410,8 +411,8 @@ void SWowQuestDialog::RefreshContent()
         .Padding(0.0f, 8.0f, 0.0f, 2.0f)
         [
             SNew(STextBlock)
-            .Text(FText::FromString(TEXT("Required items:")))
-            .Font(FCoreStyle::GetDefaultFontStyle("Bold", 12))
+            .Text(FText::FromString(FWowLocalizedStrings::Get().Global(TEXT("QUEST_PROGRESS_NEEDED"), *FWowLocalizedStrings::CustomUi(TEXT("Required items:"), TEXT("需要物品："), TEXT("需要物品：")))))
+            .Font(FWowWindowStyle::TitleFont(12))
             .ColorAndOpacity(WowColor::FromWow(.012f, .006f, .002f))
         ];
 
@@ -463,7 +464,7 @@ void SWowQuestDialog::RefreshContent()
     // Quest objectives
     if (!CurrentQuest.Objectives.IsEmpty())
     {
-        SectionHeader(TEXT("Quest Objectives"));
+        SectionHeader(*FWowLocalizedStrings::Get().Global(TEXT("QUEST_OBJECTIVES"), TEXT("Quest Objectives")));
         ContentArea->AddSlot()
         [
             MakeRichText(CurrentQuest.Objectives, FLinearColor::Black, true)
@@ -473,7 +474,7 @@ void SWowQuestDialog::RefreshContent()
     // Rewards section
     if (CurrentQuest.RewardMoney > 0 || CurrentQuest.RewardXP > 0 || CurrentQuest.RewardItems.Num() > 0 || CurrentQuest.ChoiceRewards.Num() > 0)
     {
-        SectionHeader(TEXT("Rewards"));
+        SectionHeader(*FWowLocalizedStrings::Get().Global(TEXT("QUEST_REWARDS"), TEXT("Rewards")));
 
         // "Experience:" in the page's ink; the amount as on screen when you gain it (SWowXPGain: the
         // scroll font in the XP bar's pink with a black outline). Stefan 11.10: only the number and
@@ -488,7 +489,7 @@ void SWowQuestDialog::RefreshContent()
                 SNew(SHorizontalBox)
                 + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.f, 0.f, 6.f, 0.f)
                 [
-                    SNew(STextBlock).Text(FText::FromString(TEXT("Experience:")))
+                    SNew(STextBlock).Text(FText::FromString(FWowLocalizedStrings::Get().Global(TEXT("EXPERIENCE_COLON"), *FWowLocalizedStrings::CustomUi(TEXT("Experience:"), TEXT("经验值："), TEXT("經驗值：")))))
                     .Font(FWowNativeWidgetStyle::Heading(14)).ColorAndOpacity(Ink)
                 ]
                 + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
@@ -527,8 +528,8 @@ void SWowQuestDialog::RefreshContent()
                 SNew(SHorizontalBox)
                 + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 8.0f, 0.0f)
                 [
-                    SNew(STextBlock).Text(FText::FromString(TEXT("You will receive:")))
-                    .Font(FCoreStyle::GetDefaultFontStyle("Regular", 11)).ColorAndOpacity(Ink)
+                    SNew(STextBlock).Text(FText::FromString(FWowLocalizedStrings::Get().Global(TEXT("REWARD_ITEMS_ONLY"), *FWowLocalizedStrings::CustomUi(TEXT("You will receive:"), TEXT("你将得到："), TEXT("你將獲得：")))))
+                    .Font(FWowWindowStyle::TitleFont(11)).ColorAndOpacity(Ink)
                 ]
                 + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[ Coins ]
             ];
@@ -606,8 +607,10 @@ void SWowQuestDialog::RefreshContent()
         ContentArea->AddSlot()
         [
             SNew(STextBlock)
-            .Text(FText::FromString(bIsRewardDialog ? TEXT("Choose your reward:") : TEXT("You will be able to choose one reward:")))
-            .Font(FCoreStyle::GetDefaultFontStyle("Bold", 12))
+            .Text(FText::FromString(bIsRewardDialog
+                ? FWowLocalizedStrings::Get().Global(TEXT("REWARD_CHOOSE"), TEXT("Choose your reward:"))
+                : FWowLocalizedStrings::Get().Global(TEXT("REWARD_CHOICES"), TEXT("You will be able to choose one reward:"))))
+            .Font(FWowWindowStyle::TitleFont(12))
             .ColorAndOpacity(WowColor::FromWow(.012f, .006f, .002f))
         ];
 
@@ -632,7 +635,7 @@ void SWowQuestDialog::RefreshContent()
         .AutoWidth()
         [
             SNew(SButton).ButtonStyle(FWowWindowStyle::Button()).HAlign(HAlign_Center).VAlign(VAlign_Center).ContentPadding(0).TextStyle(PanelButtonTextStyle())
-            .Text(FText::FromString(TEXT("Complete Quest")))
+            .Text(FText::FromString(FWowLocalizedStrings::Get().Global(TEXT("COMPLETE_QUEST"), TEXT("Complete Quest"))))
             .IsEnabled_Lambda([this]() { return !bActionPending &&
                 (CurrentQuest.ChoiceRewards.IsEmpty() || CurrentQuest.ChoiceRewards.IsValidIndex(SelectedRewardChoice)); })
             .OnClicked(this, &SWowQuestDialog::OnCompleteClicked)
@@ -642,7 +645,7 @@ void SWowQuestDialog::RefreshContent()
         .AutoWidth()
         [
             SNew(SButton).ButtonStyle(FWowWindowStyle::Button()).HAlign(HAlign_Center).VAlign(VAlign_Center).ContentPadding(0).TextStyle(PanelButtonTextStyle())
-            .Text(FText::FromString(TEXT("Cancel")))
+            .Text(FText::FromString(FWowLocalizedStrings::Get().Global(TEXT("CANCEL"), TEXT("Cancel"))))
             .OnClicked(this, &SWowQuestDialog::OnDeclineClicked)
         ];
     }
@@ -655,7 +658,7 @@ void SWowQuestDialog::RefreshContent()
         .AutoWidth()
         [
             SNew(SButton).ButtonStyle(FWowWindowStyle::Button()).HAlign(HAlign_Center).VAlign(VAlign_Center).ContentPadding(0).TextStyle(PanelButtonTextStyle())
-            .Text(FText::FromString(TEXT("Continue")))
+            .Text(FText::FromString(FWowLocalizedStrings::Get().Global(TEXT("CONTINUE"), TEXT("Continue"))))
             .IsEnabled_Lambda([this]() { return CurrentQuest.bCanComplete && !bActionPending; })
             .OnClicked(this, &SWowQuestDialog::OnContinueClicked)
         ];
@@ -665,7 +668,7 @@ void SWowQuestDialog::RefreshContent()
         .Padding(8.0f, 0.0f, 0.0f, 0.0f)
         [
             SNew(SButton).ButtonStyle(FWowWindowStyle::Button()).HAlign(HAlign_Center).VAlign(VAlign_Center).ContentPadding(0).TextStyle(PanelButtonTextStyle())
-            .Text(FText::FromString(TEXT("Cancel")))
+            .Text(FText::FromString(FWowLocalizedStrings::Get().Global(TEXT("CANCEL"), TEXT("Cancel"))))
             .OnClicked(this, &SWowQuestDialog::OnDeclineClicked)
         ];
     }
@@ -676,7 +679,7 @@ void SWowQuestDialog::RefreshContent()
         .AutoWidth()
         [
             SNew(SButton).ButtonStyle(FWowWindowStyle::Button()).HAlign(HAlign_Center).VAlign(VAlign_Center).ContentPadding(0).TextStyle(PanelButtonTextStyle())
-            .Text(FText::FromString(TEXT("Accept")))
+            .Text(FText::FromString(FWowLocalizedStrings::Get().Global(TEXT("ACCEPT"), TEXT("Accept"))))
             .OnClicked(this, &SWowQuestDialog::OnAcceptClicked)
         ];
 
@@ -685,7 +688,7 @@ void SWowQuestDialog::RefreshContent()
         .Padding(8.0f, 0.0f, 0.0f, 0.0f)
         [
             SNew(SButton).ButtonStyle(FWowWindowStyle::Button()).HAlign(HAlign_Center).VAlign(VAlign_Center).ContentPadding(0).TextStyle(PanelButtonTextStyle())
-            .Text(FText::FromString(TEXT("Decline")))
+            .Text(FText::FromString(FWowLocalizedStrings::Get().Global(TEXT("DECLINE"), TEXT("Decline"))))
             .OnClicked(this, &SWowQuestDialog::OnDeclineClicked)
         ];
     }

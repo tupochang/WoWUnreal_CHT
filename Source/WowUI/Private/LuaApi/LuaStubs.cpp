@@ -2861,7 +2861,12 @@ static int L_GetInventoryItemLink(lua_State* L)
         ArgIndex = 2;
     }
 
-    int32 SlotId = static_cast<int32>(luaL_checknumber(L, ArgIndex));
+    if (!lua_isnumber(L, ArgIndex))
+    {
+        lua_pushnil(L);
+        return 1;
+    }
+    int32 SlotId = static_cast<int32>(lua_tonumber(L, ArgIndex));
 
     uint64 ItemGuid = 0;
     FWowItemEntity* Item = nullptr;
@@ -2934,7 +2939,12 @@ static int L_GetInventoryItemTexture(lua_State* L)
         ArgIndex = 2;
     }
 
-    int32 SlotId = static_cast<int32>(luaL_checknumber(L, ArgIndex));
+    if (!lua_isnumber(L, ArgIndex))
+    {
+        lua_pushnil(L);
+        return 1;
+    }
+    int32 SlotId = static_cast<int32>(lua_tonumber(L, ArgIndex));
 
     uint64 ItemGuid = 0;
     FWowItemEntity* Item = nullptr;

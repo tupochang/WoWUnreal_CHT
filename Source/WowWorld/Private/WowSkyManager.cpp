@@ -275,11 +275,13 @@ void AWowSkyManager::BeginPlay()
 	SunLight->SetVolumetricScatteringIntensity(0.35f);
 	SunLight->SetLightSourceAngle(1.15f);
 	SunLight->SetLightSourceSoftAngle(2.0f);
-	SunLight->SetShadowAmount(0.54f);
-	SunLight->SetShadowBias(0.65f);
-	SunLight->ContactShadowLength = 0.0f;
+	SunLight->SetShadowAmount(0.76f);
+	SunLight->SetShadowBias(0.30f);
+	SunLight->SetShadowSlopeBias(0.25f);
+	SunLight->ContactShadowLength = 0.045f;
 	SunLight->SetDynamicShadowDistanceMovableLight(45000.0f);
-	SunLight->SetDynamicShadowCascades(3);
+	SunLight->SetDynamicShadowCascades(4);
+	SunLight->SetCascadeDistributionExponent(3.6f);
 	SunLight->SetCascadeTransitionFraction(0.22f);
 	SunLight->SetShadowDistanceFadeoutFraction(0.25f);
 	SunLight->bCastCloudShadows = true;
@@ -1883,10 +1885,9 @@ void AWowSkyManager::UpdateLightColors()
         ? WowDaySunriseMinutes - TimeOfDay : TimeOfDay - WowDaySunsetMinutes;
     const float ExperimentalNightBlend = bDarkerRealisticLighting && bNight
         ? SmoothStep01(MinutesToNightBoundary / 30.0f) : 0.0f;
-    // Readability compromise without additional directional fill lights.
-    // Standard and daytime shadows retain their previous values.
-    SunLight->SetShadowAmount(FMath::Lerp(FMath::Lerp(.54f,.22f,Overcast),
-        FMath::Lerp(.15f,.10f,Overcast), ExperimentalNightBlend));
+    // Keep character and world shadows clearly grounded during daytime and mild cloud cover.
+    SunLight->SetShadowAmount(FMath::Lerp(FMath::Lerp(.76f,.40f,Overcast),
+        FMath::Lerp(.28f,.16f,Overcast), ExperimentalNightBlend));
     float DayFactor = FMath::Clamp(ClearWeatherSunIntensity / 3.05f, 0.0f, 1.0f);
     // The darker profile's moon used to count as daylight here, so the sky light
     // stayed at full day strength and day colour all night. Keep a modest night

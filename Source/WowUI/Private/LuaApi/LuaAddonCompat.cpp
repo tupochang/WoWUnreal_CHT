@@ -10,6 +10,12 @@
 #include "WowAddonSettings.h"
 #include "Mpq/MpqManager.h"
 #include "Formats/DbcParser.h"
+#include "Formats/Dbc/WorldMapData.h"
+#include "Formats/Dbc/DbcStore.h"
+#include "WowEventSystem.h"
+#include "WowEntityManager.h"
+#include "WowEntity.h"
+#include "WowLocalizedStrings.h"
 #include "Kismet/GameplayStatics.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
@@ -77,27 +83,430 @@ int L_GetChannelName(lua_State* L)
 	return 3;
 }
 
-// GetCurrentMapAreaID(): WorldMapArea.dbc id of the zone the player is in (DBM uses it
-// to pick boss modules). WorldMapArea: ID, MapID, AreaID, ...
-int L_GetCurrentMapAreaID(lua_State* L)
+// ── Real WotLK 3.3.5a WorldMap Lua API backed by WorldMapArea.dbc + WorldMapOverlay.dbc ──
+// Powers Blizzard WorldMapFrame, Mapster, QuestInfo (BigFoot quest map pins), and Cartographer.
+struct FLuaWorldMapState
 {
-	static TMap<uint32, uint32> AreaToMapArea;
-	static bool bLoaded = false;
-	if (!bLoaded)
+	bool bLoaded = false;
+	FWowWorldMapData Data;
+	// 1-based WotLK continents: 1=Kalimdor(Map 1), 2=Eastern Kingdoms(Map 0), 3=Outland(Map 530), 4=Northrend(Map 571)
+	TArray<int32> ContinentZones[5]; // indices into Data.Areas, sorted alphabetically by localized area name
+	int32 ContinentAreaIndex[5] = { INDEX_NONE, INDEX_NONE, INDEX_NONE, INDEX_NONE, INDEX_NONE };
+	int32 CurrentContinent = 0; // -1=Cosmic, 0=Azeroth, 1..4=Continents
+	int32 CurrentZone = 0;      // 0=continent view, 1..N=zone index within CurrentContinent
+	int32 CurrentAreaIdx = INDEX_NONE; // explicit Data.Areas index (supports dungeons too)
+	bool bInitializedToPlayer = false;
+
+	static uint32 MapIdForContinent(int32 Cont)
 	{
-		if (FMpqManager* Mpq = FWowAddonSettings::GetMpq())
+		switch (Cont)
 		{
-			bLoaded = true;
-			TArray<uint8> Bytes;
-			FDbcParser P;
-			if (Mpq->ReadFile(TEXT("DBFilesClient\\WorldMapArea.dbc"), Bytes) && P.Parse(Bytes) && P.GetFieldCount() >= 3)
-				for (uint32 I = 0; I < P.GetRecordCount(); ++I)
-					if (const uint32 Area = P.GetUInt(I, 2)) AreaToMapArea.FindOrAdd(Area, P.GetUInt(I, 0));
+		case 1: return 1;   // Kalimdor
+		case 2: return 0;   // Eastern Kingdoms
+		case 3: return 530; // Outland
+		case 4: return 571; // Northrend
+		default: return 0xFFFFFFFFu;
 		}
 	}
+
+	static int32 ContinentForMapId(uint32 MapId)
+	{
+		switch (MapId)
+		{
+		case 1:   return 1;
+		case 0:   return 2;
+		case 530: return 3;
+		case 571: return 4;
+		default:  return 0;
+		}
+	}
+
+	static FString ContinentDisplayName(int32 Cont)
+	{
+		switch (Cont)
+		{
+		case 1: return FWowLocalizedStrings::CustomUi(TEXT("Kalimdor"), TEXT("卡利姆多"), TEXT("卡林多"));
+		case 2: return FWowLocalizedStrings::CustomUi(TEXT("Eastern Kingdoms"), TEXT("东部王国"), TEXT("東部王國"));
+		case 3: return FWowLocalizedStrings::CustomUi(TEXT("Outland"), TEXT("外域"), TEXT("外域"));
+		case 4: return FWowLocalizedStrings::CustomUi(TEXT("Northrend"), TEXT("诺森德"), TEXT("北裂境"));
+		default: return FWowLocalizedStrings::CustomUi(TEXT("World"), TEXT("艾泽拉斯"), TEXT("艾澤拉斯"));
+		}
+	}
+
+	FString AreaDisplayName(int32 AreaIdx) const
+	{
+		if (!Data.Areas.IsValidIndex(AreaIdx)) return FString();
+		const FWowMapArea& A = Data.Areas[AreaIdx];
+		if (A.Area > 0)
+		{
+			if (const FAreaTableDbcEntry* Entry = FDbcStore::Get().AreaTable().GetById(A.Area))
+				if (!Entry->Name.IsEmpty()) return Entry->Name;
+		}
+		return A.Folder;
+	}
+
+	void EnsureLoaded()
+	{
+		if (bLoaded) return;
+		FMpqManager* Mpq = FWowAddonSettings::GetMpq();
+		if (!Mpq) return;
+		bLoaded = true;
+		TArray<uint8> Bytes;
+		FDbcParser P;
+		if (Mpq->ReadFile(TEXT("DBFilesClient\\WorldMapArea.dbc"), Bytes) && P.Parse(Bytes))
+			Data.LoadAreas(P);
+		if (Mpq->ReadFile(TEXT("DBFilesClient\\WorldMapOverlay.dbc"), Bytes) && P.Parse(Bytes))
+			Data.LoadOverlays(P);
+
+		for (int32 c = 1; c <= 4; ++c)
+		{
+			ContinentZones[c].Reset();
+			ContinentAreaIndex[c] = INDEX_NONE;
+			const uint32 MapId = MapIdForContinent(c);
+			for (int32 i = 0; i < Data.Areas.Num(); ++i)
+			{
+				const FWowMapArea& A = Data.Areas[i];
+				if (A.Map != MapId || A.bDungeon) continue;
+				if (A.Area == 0) ContinentAreaIndex[c] = i;
+				else ContinentZones[c].Add(i);
+			}
+			ContinentZones[c].Sort([this](int32 A, int32 B) { return AreaDisplayName(A) < AreaDisplayName(B); });
+		}
+	}
+
+	void SetToPlayerZone(lua_State* L)
+	{
+		EnsureLoaded();
+		const AWowWorldManager* World = WorldManager(L);
+		const uint32 ZoneId = World ? World->GetCurrentZoneId() : 0;
+		const FAreaTableDbcEntry* ZoneEntry = ZoneId ? FDbcStore::Get().AreaTable().GetById(ZoneId) : nullptr;
+		const uint32 MapId = ZoneEntry ? ZoneEntry->MapID : MAX_uint32;
+
+		// Prefer matching exact ZoneId in WorldMapArea.dbc
+		if (ZoneId > 0)
+		{
+			for (int32 c = 1; c <= 4; ++c)
+			{
+				for (int32 z = 0; z < ContinentZones[c].Num(); ++z)
+				{
+					const int32 Idx = ContinentZones[c][z];
+					if (Data.Areas[Idx].Area == ZoneId)
+					{
+						CurrentContinent = c;
+						CurrentZone = z + 1;
+						CurrentAreaIdx = Idx;
+						bInitializedToPlayer = true;
+						return;
+					}
+				}
+			}
+			// Subzone: climb AreaTable.ParentAreaID
+			if (ZoneEntry && ZoneEntry->ParentAreaID > 0)
+			{
+				for (int32 c = 1; c <= 4; ++c)
+				{
+					for (int32 z = 0; z < ContinentZones[c].Num(); ++z)
+					{
+						const int32 Idx = ContinentZones[c][z];
+						if (Data.Areas[Idx].Area == ZoneEntry->ParentAreaID)
+						{
+							CurrentContinent = c;
+							CurrentZone = z + 1;
+							CurrentAreaIdx = Idx;
+							bInitializedToPlayer = true;
+							return;
+						}
+					}
+				}
+			}
+		}
+
+		// Fallback by player world coordinates on current MapId
+		FWowLuaContext* Ctx = WowLuaApi::GetContext(L);
+		if (Ctx && Ctx->EntityManager)
+		{
+			if (const FWowPlayerEntity* Player = Ctx->EntityManager->GetLocalPlayer())
+			{
+				const FVector Pos = Player->Movement.Position;
+				const int32 Cont = ContinentForMapId(MapId);
+				if (Cont >= 1 && Cont <= 4)
+				{
+					for (int32 z = 0; z < ContinentZones[Cont].Num(); ++z)
+					{
+						const int32 Idx = ContinentZones[Cont][z];
+						const FVector2D UV = Data.Areas[Idx].Project(Pos.X, Pos.Y);
+						if (UV.X >= 0.0 && UV.X <= 1.0 && UV.Y >= 0.0 && UV.Y <= 1.0)
+						{
+							CurrentContinent = Cont;
+							CurrentZone = z + 1;
+							CurrentAreaIdx = Idx;
+							bInitializedToPlayer = true;
+							return;
+						}
+					}
+					CurrentContinent = Cont;
+					CurrentZone = 0;
+					CurrentAreaIdx = ContinentAreaIndex[Cont];
+					bInitializedToPlayer = true;
+					return;
+				}
+			}
+		}
+
+		if (ContinentForMapId(MapId) >= 1)
+		{
+			CurrentContinent = ContinentForMapId(MapId);
+			CurrentZone = 0;
+			CurrentAreaIdx = ContinentAreaIndex[CurrentContinent];
+			bInitializedToPlayer = true;
+		}
+	}
+
+	void EnsureInitialized(lua_State* L)
+	{
+		EnsureLoaded();
+		if (!bInitializedToPlayer) SetToPlayerZone(L);
+	}
+
+	const FWowMapArea* ActiveArea() const
+	{
+		if (Data.Areas.IsValidIndex(CurrentAreaIdx)) return &Data.Areas[CurrentAreaIdx];
+		if (CurrentContinent >= 1 && CurrentContinent <= 4)
+		{
+			if (CurrentZone >= 1 && CurrentZone <= ContinentZones[CurrentContinent].Num())
+				return &Data.Areas[ContinentZones[CurrentContinent][CurrentZone - 1]];
+			if (Data.Areas.IsValidIndex(ContinentAreaIndex[CurrentContinent]))
+				return &Data.Areas[ContinentAreaIndex[CurrentContinent]];
+		}
+		return nullptr;
+	}
+};
+
+FLuaWorldMapState& LuaWorldMapState()
+{
+	static FLuaWorldMapState State;
+	return State;
+}
+
+void FireWorldMapUpdate(lua_State* L)
+{
+	if (FWowLuaContext* Ctx = WowLuaApi::GetContext(L); Ctx && Ctx->EventSystem)
+		Ctx->EventSystem->FireEvent(TEXT("WORLD_MAP_UPDATE"));
+}
+
+int L_GetMapContinents(lua_State* L)
+{
+	for (int32 c = 1; c <= 4; ++c)
+		lua_pushstring(L, TCHAR_TO_UTF8(*FLuaWorldMapState::ContinentDisplayName(c)));
+	return 4;
+}
+
+int L_GetMapZones(lua_State* L)
+{
+	FLuaWorldMapState& S = LuaWorldMapState();
+	S.EnsureLoaded();
+	const int32 Cont = static_cast<int32>(luaL_optinteger(L, 1, S.CurrentContinent));
+	if (Cont < 1 || Cont > 4) return 0;
+	const int32 Count = S.ContinentZones[Cont].Num();
+	if (Count > 0 && !lua_checkstack(L, Count)) return 0;
+	for (int32 Idx : S.ContinentZones[Cont])
+		lua_pushstring(L, TCHAR_TO_UTF8(*S.AreaDisplayName(Idx)));
+	return Count;
+}
+
+int L_GetCurrentMapContinent(lua_State* L)
+{
+	FLuaWorldMapState& S = LuaWorldMapState();
+	S.EnsureInitialized(L);
+	lua_pushinteger(L, S.CurrentContinent);
+	return 1;
+}
+
+int L_GetCurrentMapZone(lua_State* L)
+{
+	FLuaWorldMapState& S = LuaWorldMapState();
+	S.EnsureInitialized(L);
+	lua_pushinteger(L, S.CurrentZone);
+	return 1;
+}
+
+int L_GetCurrentMapAreaID(lua_State* L)
+{
+	FLuaWorldMapState& S = LuaWorldMapState();
+	S.EnsureInitialized(L);
+	const FWowMapArea* Area = S.ActiveArea();
+	lua_pushinteger(L, Area ? int32(Area->Id) : 0);
+	return 1;
+}
+
+int L_GetMapInfo(lua_State* L)
+{
+	FLuaWorldMapState& S = LuaWorldMapState();
+	S.EnsureInitialized(L);
+	FString Folder;
+	if (const FWowMapArea* Area = S.ActiveArea())
+	{
+		Folder = Area->Folder;
+	}
+	else if (S.CurrentContinent == 0)
+	{
+		Folder = TEXT("World");
+	}
+	else if (S.CurrentContinent == -1)
+	{
+		Folder = TEXT("Cosmic");
+	}
+	if (Folder.IsEmpty())
+	{
+		lua_pushnil(L);
+		lua_pushinteger(L, 1024);
+		lua_pushinteger(L, 1024);
+		return 3;
+	}
+	lua_pushstring(L, TCHAR_TO_UTF8(*Folder));
+	lua_pushinteger(L, 1024);
+	lua_pushinteger(L, 1024);
+	return 3;
+}
+
+int L_SetMapToCurrentZone(lua_State* L)
+{
+	FLuaWorldMapState& S = LuaWorldMapState();
+	S.SetToPlayerZone(L);
+	FireWorldMapUpdate(L);
+	return 0;
+}
+
+int L_SetMapZoom(lua_State* L)
+{
+	FLuaWorldMapState& S = LuaWorldMapState();
+	S.EnsureLoaded();
+	const int32 Cont = static_cast<int32>(luaL_optinteger(L, 1, 0));
+	const int32 Zone = static_cast<int32>(luaL_optinteger(L, 2, 0));
+	S.CurrentContinent = Cont;
+	S.CurrentZone = Zone;
+	S.bInitializedToPlayer = true;
+	S.CurrentAreaIdx = INDEX_NONE;
+	if (Cont >= 1 && Cont <= 4)
+	{
+		if (Zone >= 1 && Zone <= S.ContinentZones[Cont].Num())
+			S.CurrentAreaIdx = S.ContinentZones[Cont][Zone - 1];
+		else
+			S.CurrentAreaIdx = S.ContinentAreaIndex[Cont];
+	}
+	FireWorldMapUpdate(L);
+	return 0;
+}
+
+int L_SetMapByID(lua_State* L)
+{
+	FLuaWorldMapState& S = LuaWorldMapState();
+	S.EnsureLoaded();
+	const uint32 WantId = static_cast<uint32>(luaL_optinteger(L, 1, 0));
+	for (int32 i = 0; i < S.Data.Areas.Num(); ++i)
+	{
+		if (S.Data.Areas[i].Id == WantId)
+		{
+			S.CurrentAreaIdx = i;
+			S.CurrentContinent = FLuaWorldMapState::ContinentForMapId(S.Data.Areas[i].Map);
+			S.CurrentZone = 0;
+			if (S.CurrentContinent >= 1 && S.CurrentContinent <= 4)
+			{
+				const int32 Found = S.ContinentZones[S.CurrentContinent].IndexOfByKey(i);
+				if (Found != INDEX_NONE) S.CurrentZone = Found + 1;
+			}
+			S.bInitializedToPlayer = true;
+			FireWorldMapUpdate(L);
+			return 0;
+		}
+	}
+	return 0;
+}
+
+int L_GetPlayerMapPositionReal(lua_State* L)
+{
+	FWowLuaContext* Ctx = WowLuaApi::GetContext(L);
+	const char* Unit = luaL_optstring(L, 1, "player");
+	if (FCStringAnsi::Stricmp(Unit, "player") != 0 || !Ctx || !Ctx->EntityManager)
+	{
+		lua_pushnumber(L, 0);
+		lua_pushnumber(L, 0);
+		return 2;
+	}
+	const FWowPlayerEntity* Player = Ctx->EntityManager->GetLocalPlayer();
+	if (!Player)
+	{
+		lua_pushnumber(L, 0);
+		lua_pushnumber(L, 0);
+		return 2;
+	}
+	FLuaWorldMapState& S = LuaWorldMapState();
+	S.EnsureInitialized(L);
+	const FWowMapArea* Area = S.ActiveArea();
 	const AWowWorldManager* World = WorldManager(L);
-	const uint32* Id = World ? AreaToMapArea.Find(World->GetCurrentZoneId()) : nullptr;
-	lua_pushinteger(L, Id ? int32(*Id) : 0);
+	const uint32 ZoneId = World ? World->GetCurrentZoneId() : 0;
+	const FAreaTableDbcEntry* ZoneEntry = ZoneId ? FDbcStore::Get().AreaTable().GetById(ZoneId) : nullptr;
+	const uint32 PlayerMap = ZoneEntry ? ZoneEntry->MapID : MAX_uint32;
+	if (Area && !Area->bDungeon && Area->Map == PlayerMap)
+	{
+		const FVector2D UV = Area->Project(Player->Movement.Position.X, Player->Movement.Position.Y);
+		if (UV.X >= 0.0 && UV.X <= 1.0 && UV.Y >= 0.0 && UV.Y <= 1.0)
+		{
+			lua_pushnumber(L, UV.X);
+			lua_pushnumber(L, UV.Y);
+			return 2;
+		}
+	}
+	lua_pushnumber(L, 0);
+	lua_pushnumber(L, 0);
+	return 2;
+}
+
+int L_GetNumMapOverlays(lua_State* L)
+{
+	FLuaWorldMapState& S = LuaWorldMapState();
+	S.EnsureInitialized(L);
+	const FWowMapArea* Area = S.ActiveArea();
+	int32 Count = 0;
+	if (Area)
+		for (const FWowMapOverlay& Ov : S.Data.Overlays)
+			if (Ov.Area == Area->Id) ++Count;
+	lua_pushinteger(L, Count);
+	return 1;
+}
+
+int L_GetMapOverlayInfo(lua_State* L)
+{
+	FLuaWorldMapState& S = LuaWorldMapState();
+	S.EnsureInitialized(L);
+	const int32 Target = static_cast<int32>(luaL_optinteger(L, 1, 1));
+	const FWowMapArea* Area = S.ActiveArea();
+	int32 Seen = 0;
+	if (Area && Target >= 1)
+	{
+		for (const FWowMapOverlay& Ov : S.Data.Overlays)
+		{
+			if (Ov.Area != Area->Id) continue;
+			if (++Seen == Target)
+			{
+				const FString FullPath = FString::Printf(TEXT("Interface\\WorldMap\\%s\\%s"), *Area->Folder, *Ov.Name);
+				lua_pushstring(L, TCHAR_TO_UTF8(*FullPath));
+				lua_pushinteger(L, Ov.Width);
+				lua_pushinteger(L, Ov.Height);
+				lua_pushinteger(L, Ov.X);
+				lua_pushinteger(L, Ov.Y);
+				lua_pushinteger(L, 0);
+				lua_pushinteger(L, 0);
+				return 7;
+			}
+		}
+	}
+	return 0;
+}
+
+int L_IsEquippedItem(lua_State* L)
+{
+	lua_pushboolean(L, false);
 	return 1;
 }
 
@@ -1001,7 +1410,20 @@ void WowLuaApi::RegisterAddonCompat(lua_State* L)
 	RegisterIfMissing(L, "GetChannelName", L_GetChannelName);
 	lua_register(L, "__WowFrameRegionNames", L_FrameRegionNames); // r230, for GetRegions
 	lua_register(L, "__WowLog", L_WowLog); // r242
-	RegisterIfMissing(L, "GetCurrentMapAreaID", L_GetCurrentMapAreaID);
+	// Real WorldMap Lua API backed by WorldMapArea.dbc + WorldMapOverlay.dbc (overrides stubs & placeholders)
+	lua_register(L, "GetMapContinents", L_GetMapContinents);
+	lua_register(L, "GetMapZones", L_GetMapZones);
+	lua_register(L, "GetCurrentMapContinent", L_GetCurrentMapContinent);
+	lua_register(L, "GetCurrentMapZone", L_GetCurrentMapZone);
+	lua_register(L, "GetCurrentMapAreaID", L_GetCurrentMapAreaID);
+	lua_register(L, "GetMapInfo", L_GetMapInfo);
+	lua_register(L, "SetMapToCurrentZone", L_SetMapToCurrentZone);
+	lua_register(L, "SetMapZoom", L_SetMapZoom);
+	lua_register(L, "SetMapByID", L_SetMapByID);
+	lua_register(L, "GetPlayerMapPosition", L_GetPlayerMapPositionReal);
+	lua_register(L, "GetNumMapOverlays", L_GetNumMapOverlays);
+	lua_register(L, "GetMapOverlayInfo", L_GetMapOverlayInfo);
+	RegisterIfMissing(L, "IsEquippedItem", L_IsEquippedItem);
 	// frame:CreateTitleRegion() (LibKeyBound, dialogs): a draggable title area; a texture
 	// region with the same anchoring API is enough for the callers.
 	luaL_getmetatable(L, WowLuaApi::FRAME_METATABLE);
@@ -1038,7 +1460,9 @@ void WowLuaApi::RegisterAddonCompat(lua_State* L)
 		"    if name and SetCVar then SetCVar(name, value) end\n"
 		"  end\n"
 		"end\n"
-		"if SLASH_RELOAD3 == nil then SLASH_RELOAD3 = '/rl' end\n") != 0)
+		"if SLASH_RELOAD3 == nil then SLASH_RELOAD3 = '/rl' end\n"
+		"if not PlayerArrowFrame and CreateFrame then PlayerArrowFrame = CreateFrame('Model', 'PlayerArrowFrame', WorldMapButton or UIParent) end\n"
+		"if not PlayerArrowEffectFrame and CreateFrame then PlayerArrowEffectFrame = CreateFrame('Model', 'PlayerArrowEffectFrame', WorldMapButton or UIParent) end\n") != 0)
 	{
 		UE_LOG(LogWowLuaFrame, Warning, TEXT("ConsoleExec compat failed: %s"), UTF8_TO_TCHAR(lua_tostring(L, -1)));
 		lua_pop(L, 1);

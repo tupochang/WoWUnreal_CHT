@@ -41,6 +41,228 @@ namespace
 	FString OwnWtfRoot() { return FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("WTF")); }
 	FString SessionWtfRoot() { return FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("WTF-Session")); }
 	FString BackupWtfRoot() { return FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("WTF-Backups")); }
+
+	bool SaveWtfBytes(const FString& AbsolutePath, const TArray<uint8>& Bytes)
+	{
+		FString Target = AbsolutePath;
+		if (!FWowSavedVariables::CanOverwrite(AbsolutePath))
+		{
+			Target = AbsolutePath + TEXT(".wowunreal");
+			UE_LOG(LogWowSV, Warning, TEXT("Shared WTF: %s was saved by another client since we read it - kept it, ours is %s"), *AbsolutePath, *Target);
+		}
+		IFileManager::Get().MakeDirectory(*FPaths::GetPath(Target), true);
+		const bool bSaved = FFileHelper::SaveArrayToFile(Bytes, *Target);
+		if (bSaved && Target == AbsolutePath) FWowSavedVariables::NoteWritten(AbsolutePath);
+		return bSaved;
+	}
+
+#if HAS_LUA
+	constexpr int32 MaxSavedVariableBytes = 16 * 1024 * 1024;
+
+	void AppendUtf8Literal(TArray<uint8>& Out, const char* Literal)
+	{
+		if (!Literal) return;
+		const int32 Len = FCStringAnsi::Strlen(Literal);
+		if (Len > 0) Out.Append(reinterpret_cast<const uint8*>(Literal), Len);
+	}
+
+	void AppendUtf8Indent(TArray<uint8>& Out, int Indent)
+	{
+		for (int i = 0; i < Indent; ++i) Out.Add(static_cast<uint8>('\t'));
+	}
+
+	void AppendEscapedLuaStringUtf8(TArray<uint8>& Out, const char* Str, size_t Len)
+	{
+		Out.Add(static_cast<uint8>('"'));
+		for (size_t i = 0; i < Len; ++i)
+		{
+			const uint8 Byte = static_cast<uint8>(Str[i]);
+			switch (Byte)
+			{
+			case '\\': AppendUtf8Literal(Out, "\\\\"); break;
+			case '"':  AppendUtf8Literal(Out, "\\\""); break;
+			case '\n': AppendUtf8Literal(Out, "\\n"); break;
+			case '\r': AppendUtf8Literal(Out, "\\r"); break;
+			case '\t': AppendUtf8Literal(Out, "\\t"); break;
+			case '\0': AppendUtf8Literal(Out, "\\000"); break;
+			default:
+				if (Byte < 32)
+				{
+					char Buf[8];
+					const int32 N = FCStringAnsi::Snprintf(Buf, sizeof(Buf), "\\%03u", static_cast<unsigned>(Byte));
+					if (N > 0) Out.Append(reinterpret_cast<const uint8*>(Buf), N);
+				}
+				else
+				{
+					// Preserve valid UTF-8 multi-byte sequences (e.g. CJK) byte-for-byte without sign-extension.
+					Out.Add(Byte);
+				}
+				break;
+			}
+		}
+		Out.Add(static_cast<uint8>('"'));
+	}
+
+	void SerializeLuaValueUtf8(lua_State* L, int Idx, TArray<uint8>& Out, int Indent, TSet<const void*>& Visited)
+	{
+		if (Out.Num() >= MaxSavedVariableBytes)
+		{
+			AppendUtf8Literal(Out, "nil -- size limit exceeded");
+			return;
+		}
+		if (Indent > 20)
+		{
+			AppendUtf8Literal(Out, "nil -- max depth exceeded");
+			return;
+		}
+
+		// Normalize negative stack index so recursive pushes never shift it.
+		if (Idx < 0 && Idx > LUA_REGISTRYINDEX) Idx = lua_gettop(L) + Idx + 1;
+
+		const int Type = lua_type(L, Idx);
+		switch (Type)
+		{
+		case LUA_TNIL:
+			AppendUtf8Literal(Out, "nil");
+			break;
+
+		case LUA_TBOOLEAN:
+			AppendUtf8Literal(Out, lua_toboolean(L, Idx) ? "true" : "false");
+			break;
+
+		case LUA_TNUMBER:
+		{
+			const double Val = lua_tonumber(L, Idx);
+			char Buf[64];
+			int32 N = 0;
+			if (!FMath::IsFinite(Val))
+			{
+				AppendUtf8Literal(Out, "0");
+			}
+			else if (Val == FMath::FloorToDouble(Val) && FMath::Abs(Val) < 1e15)
+			{
+				N = FCStringAnsi::Snprintf(Buf, sizeof(Buf), "%lld", static_cast<long long>(Val));
+			}
+			else
+			{
+				N = FCStringAnsi::Snprintf(Buf, sizeof(Buf), "%.17g", Val);
+			}
+			if (N > 0) Out.Append(reinterpret_cast<const uint8*>(Buf), N);
+			break;
+		}
+
+		case LUA_TSTRING:
+		{
+			size_t Len = 0;
+			const char* Str = lua_tolstring(L, Idx, &Len);
+			AppendEscapedLuaStringUtf8(Out, Str ? Str : "", Len);
+			break;
+		}
+
+		case LUA_TTABLE:
+		{
+			const void* TablePtr = lua_topointer(L, Idx);
+			if (TablePtr && Visited.Contains(TablePtr))
+			{
+				AppendUtf8Literal(Out, "nil -- cyclic reference");
+				break;
+			}
+			if (TablePtr) Visited.Add(TablePtr);
+
+			AppendUtf8Literal(Out, "{\n");
+			const int NewIndent = Indent + 1;
+
+			int ArrayLen = 0;
+#if LUA_VERSION_NUM >= 502
+			ArrayLen = static_cast<int>(lua_rawlen(L, Idx));
+#else
+			ArrayLen = static_cast<int>(lua_objlen(L, Idx));
+#endif
+
+			for (int i = 1; i <= ArrayLen && Out.Num() < MaxSavedVariableBytes; ++i)
+			{
+				lua_rawgeti(L, Idx, i);
+				if (lua_isnil(L, -1))
+				{
+					lua_pop(L, 1);
+					break;
+				}
+				AppendUtf8Indent(Out, NewIndent);
+				SerializeLuaValueUtf8(L, lua_gettop(L), Out, NewIndent, Visited);
+				char Tail[32];
+				const int32 N = FCStringAnsi::Snprintf(Tail, sizeof(Tail), ", -- [%d]\n", i);
+				if (N > 0) Out.Append(reinterpret_cast<const uint8*>(Tail), N);
+				lua_pop(L, 1);
+			}
+
+			lua_pushnil(L);
+			while (lua_next(L, Idx) != 0)
+			{
+				if (Out.Num() >= MaxSavedVariableBytes)
+				{
+					lua_pop(L, 2);
+					break;
+				}
+
+				if (lua_type(L, -2) == LUA_TNUMBER)
+				{
+					const double Key = lua_tonumber(L, -2);
+					if (Key == FMath::FloorToDouble(Key) && Key >= 1 && Key <= ArrayLen)
+					{
+						lua_pop(L, 1);
+						continue;
+					}
+				}
+
+				const int KeyType = lua_type(L, -2);
+				if (KeyType == LUA_TSTRING)
+				{
+					size_t KeyLen = 0;
+					const char* KeyStr = lua_tolstring(L, -2, &KeyLen);
+					AppendUtf8Indent(Out, NewIndent);
+					Out.Add(static_cast<uint8>('['));
+					AppendEscapedLuaStringUtf8(Out, KeyStr ? KeyStr : "", KeyLen);
+					Out.Add(static_cast<uint8>(']'));
+				}
+				else if (KeyType == LUA_TNUMBER)
+				{
+					const double Key = lua_tonumber(L, -2);
+					if (!FMath::IsFinite(Key))
+					{
+						lua_pop(L, 1);
+						continue;
+					}
+					AppendUtf8Indent(Out, NewIndent);
+					char KeyBuf[64];
+					const int32 N = (Key == FMath::FloorToDouble(Key) && FMath::Abs(Key) < 1e15)
+						? FCStringAnsi::Snprintf(KeyBuf, sizeof(KeyBuf), "[%lld]", static_cast<long long>(Key))
+						: FCStringAnsi::Snprintf(KeyBuf, sizeof(KeyBuf), "[%.17g]", Key);
+					if (N > 0) Out.Append(reinterpret_cast<const uint8*>(KeyBuf), N);
+				}
+				else
+				{
+					lua_pop(L, 1);
+					continue;
+				}
+
+				AppendUtf8Literal(Out, " = ");
+				SerializeLuaValueUtf8(L, lua_gettop(L), Out, NewIndent, Visited);
+				AppendUtf8Literal(Out, ",\n");
+				lua_pop(L, 1);
+			}
+
+			AppendUtf8Indent(Out, Indent);
+			Out.Add(static_cast<uint8>('}'));
+			if (TablePtr) Visited.Remove(TablePtr);
+			break;
+		}
+
+		default:
+			AppendUtf8Literal(Out, "nil");
+			break;
+		}
+	}
+#endif
 }
 
 void FWowSavedVariables::ConfigureClientWtf(const FString& ClientWtfDirectory, EClientWtfMode Mode)
@@ -383,52 +605,58 @@ void FWowSavedVariables::SaveForAddon(lua_State* L, const FString& AddonName, co
 #if HAS_LUA
 	if (!L) return;
 
-	// Save account-wide variables
+	// Save account-wide variables (direct UTF-8 bytes so CJK strings are preserved intact and never crash FTCHARToUTF8)
 	if (Toc.SavedVariables.Num() > 0)
 	{
-		FString Output;
+		TArray<uint8> Output;
+		Output.Reserve(4096);
 		for (const FString& VarName : Toc.SavedVariables)
 		{
 			FTCHARToUTF8 VarNameUtf8(*VarName);
 			lua_getglobal(L, VarNameUtf8.Get());
 			if (!lua_isnil(L, -1))
 			{
-				Output += VarName + TEXT(" = ");
-				SerializeLuaValue(L, lua_gettop(L), Output, 0);
-				Output += TEXT("\n");
+				Output.Append(reinterpret_cast<const uint8*>(VarNameUtf8.Get()), VarNameUtf8.Length());
+				AppendUtf8Literal(Output, " = ");
+				TSet<const void*> Visited;
+				SerializeLuaValueUtf8(L, lua_gettop(L), Output, 0, Visited);
+				AppendUtf8Literal(Output, "\n");
 			}
 			lua_pop(L, 1);
 		}
 
-		if (!Output.IsEmpty())
+		if (Output.Num() > 0)
 		{
-			SaveWtfFile(FPaths::Combine(GetAccountSVPath(), AddonName + TEXT(".lua")), Output);
-			UE_LOG(LogWowSV, Log, TEXT("Saved %d SavedVariables for %s"), Toc.SavedVariables.Num(), *AddonName);
+			SaveWtfBytes(FPaths::Combine(GetAccountSVPath(), AddonName + TEXT(".lua")), Output);
+			UE_LOG(LogWowSV, Log, TEXT("Saved %d SavedVariables for %s (%d bytes)"), Toc.SavedVariables.Num(), *AddonName, Output.Num());
 		}
 	}
 
 	// Save per-character variables
 	if (Toc.SavedVariablesPerCharacter.Num() > 0)
 	{
-		FString Output;
+		TArray<uint8> Output;
+		Output.Reserve(4096);
 		for (const FString& VarName : Toc.SavedVariablesPerCharacter)
 		{
 			FTCHARToUTF8 VarNameUtf8(*VarName);
 			lua_getglobal(L, VarNameUtf8.Get());
 			if (!lua_isnil(L, -1))
 			{
-				Output += VarName + TEXT(" = ");
-				SerializeLuaValue(L, lua_gettop(L), Output, 0);
-				Output += TEXT("\n");
+				Output.Append(reinterpret_cast<const uint8*>(VarNameUtf8.Get()), VarNameUtf8.Length());
+				AppendUtf8Literal(Output, " = ");
+				TSet<const void*> Visited;
+				SerializeLuaValueUtf8(L, lua_gettop(L), Output, 0, Visited);
+				AppendUtf8Literal(Output, "\n");
 			}
 			lua_pop(L, 1);
 		}
 
-		if (!Output.IsEmpty())
+		if (Output.Num() > 0)
 		{
-			SaveWtfFile(FPaths::Combine(GetCharacterSVPath(), AddonName + TEXT(".lua")), Output);
-			UE_LOG(LogWowSV, Log, TEXT("Saved %d SavedVariablesPerCharacter for %s"),
-				Toc.SavedVariablesPerCharacter.Num(), *AddonName);
+			SaveWtfBytes(FPaths::Combine(GetCharacterSVPath(), AddonName + TEXT(".lua")), Output);
+			UE_LOG(LogWowSV, Log, TEXT("Saved %d SavedVariablesPerCharacter for %s (%d bytes)"),
+				Toc.SavedVariablesPerCharacter.Num(), *AddonName, Output.Num());
 		}
 	}
 #endif

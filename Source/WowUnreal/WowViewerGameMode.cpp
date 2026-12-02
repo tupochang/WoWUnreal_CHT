@@ -113,7 +113,11 @@ void AWowViewerGameMode::SetupPostProcess(UWorld* World)
         }
     };
     SetCVar(TEXT("r.Shadow.Virtual.Enable"), 0);
-    SetCVar(TEXT("r.Shadow.CSM.MaxCascades"), 2); // Reduce shadow cascades
+#if PLATFORM_MAC
+    SetCVar(TEXT("r.Shadow.CSM.MaxCascades"), 2); // Reduce shadow cascades on Metal
+#else
+    SetCVar(TEXT("r.Shadow.CSM.MaxCascades"), 4); // Keep tight near-cascade resolution for character shadows
+#endif
     // Renderer setup must honor the same saved options as the login screen.
     FWowClientPreferences::ApplyAdvancedVideoPreferences();
 

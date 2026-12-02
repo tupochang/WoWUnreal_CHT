@@ -2646,6 +2646,10 @@ void AWowPlayerCharacter::SetCharacterModel(UWorld* World, FMpqManager* Mpq, FWo
 		{
 			GetMesh()->SetSkeletalMesh(MainMesh->GetSkeletalMeshAsset());
 			GetMesh()->SetAnimationMode(EAnimationMode::AnimationSingleNode);
+			GetMesh()->SetCastShadow(true);
+			GetMesh()->bCastDynamicShadow = true;
+			GetMesh()->bCastInsetShadow = true;
+			GetMesh()->bCastContactShadow = true;
 
 			// Copy materials
 			for (int32 MatIdx = 0; MatIdx < MainMesh->GetNumMaterials(); ++MatIdx)
@@ -2972,6 +2976,10 @@ void AWowPlayerCharacter::SetCharacterModelWithEquipment(UWorld* World, FMpqMana
 		{
 			GetMesh()->SetSkeletalMesh(MainMesh->GetSkeletalMeshAsset());
 			GetMesh()->SetAnimationMode(EAnimationMode::AnimationSingleNode);
+			GetMesh()->SetCastShadow(true);
+			GetMesh()->bCastDynamicShadow = true;
+			GetMesh()->bCastInsetShadow = true;
+			GetMesh()->bCastContactShadow = true;
 
 			// Copy materials
 			for (int32 MatIdx = 0; MatIdx < MainMesh->GetNumMaterials(); ++MatIdx)

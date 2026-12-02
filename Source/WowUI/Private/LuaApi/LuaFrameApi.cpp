@@ -1600,30 +1600,103 @@ namespace WowTextMeasure
 				++LineCount;
 				continue;
 			}
-			// Greedy word wrap, like the client's font strings.
+			// Greedy word wrap with CJK / long-token character-level fallback (Chinese text has no spaces).
+			auto FlushLine = [&](const FString& Finished)
+			{
+				MaxWidth = FMath::Max(MaxWidth, FMath::Min(WrapPx, static_cast<float>(Measure->Measure(Finished, Font).X)));
+				++LineCount;
+			};
 			TArray<FString> Words;
 			Line.ParseIntoArray(Words, TEXT(" "), true);
 			FString Current;
 			for (const FString& Word : Words)
 			{
 				const FString Candidate = Current.IsEmpty() ? Word : Current + TEXT(" ") + Word;
-				if (!Current.IsEmpty() && Measure->Measure(Candidate, Font).X > WrapPx)
+				if (Measure->Measure(Candidate, Font).X <= WrapPx)
 				{
-					MaxWidth = FMath::Max(MaxWidth, static_cast<float>(Measure->Measure(Current, Font).X));
-					++LineCount;
-					Current = Word;
+					Current = Candidate;
+					continue;
+				}
+				if (!Current.IsEmpty())
+				{
+					FlushLine(Current);
+					Current.Empty();
+				}
+				// If a single token (e.g. a Chinese sentence without spaces) is still wider than WrapPx, wrap by character.
+				if (Measure->Measure(Word, Font).X > WrapPx)
+				{
+					for (int32 CharIdx = 0; CharIdx < Word.Len(); ++CharIdx)
+					{
+						FString Next = Current;
+						Next.AppendChar(Word[CharIdx]);
+						if (!Current.IsEmpty() && Measure->Measure(Next, Font).X > WrapPx)
+						{
+							FlushLine(Current);
+							Current.Empty();
+							Current.AppendChar(Word[CharIdx]);
+						}
+						else
+						{
+							Current = MoveTemp(Next);
+						}
+					}
 				}
 				else
 				{
-					Current = Candidate;
+					Current = Word;
 				}
 			}
-			MaxWidth = FMath::Max(MaxWidth, FMath::Min(WrapPx, static_cast<float>(Measure->Measure(Current, Font).X)));
-			++LineCount;
+			if (!Current.IsEmpty())
+			{
+				FlushLine(Current);
+			}
 		}
 		OutW = MaxWidth;
 		OutH = LineHeight * FMath::Max(1, LineCount);
 		return true;
+	}
+
+	// Resolve effective wrap width in canvas pixels for a FontString even when width came from XML or two-point anchors.
+	static float ResolveWrapPx(lua_State* L, int TableIdx, UTextBlock* Text, float MeasureScale)
+	{
+		float WrapPx = RegionNumberField(L, TableIdx, "__width", 0.f) * MeasureScale;
+		if (WrapPx <= 0.f && Text)
+		{
+			const float WidgetWrap = Text->GetWrapTextAt();
+			if (WidgetWrap > 1.f) WrapPx = WidgetWrap;
+		}
+		if (WrapPx <= 0.f && Text)
+		{
+			if (const UCanvasPanelSlot* Slot = Cast<UCanvasPanelSlot>(Text->Slot))
+			{
+				const FAnchors A = Slot->GetAnchors();
+				if (A.Minimum.X == A.Maximum.X && !Slot->GetAutoSize() && Slot->GetOffsets().Right > 1.f)
+				{
+					WrapPx = Slot->GetOffsets().Right;
+				}
+				else if (A.Minimum.X != A.Maximum.X)
+				{
+					lua_getfield(L, TableIdx, "__parentHandle");
+					const int64 ParentHandle = lua_isnumber(L, -1) ? static_cast<int64>(lua_tointeger(L, -1)) : -1;
+					lua_pop(L, 1);
+					if (FWowLuaContext* Ctx = WowLuaApi::GetContext(L); Ctx && Ctx->FrameManager && ParentHandle >= 0)
+					{
+						float PL = 0.f, PB = 0.f, PR = 0.f, PT = 0.f;
+						if (Ctx->FrameManager->GetFrameScreenRect(ParentHandle, PL, PB, PR, PT) && PR > PL)
+						{
+							const float Candidate = (PR - PL) * MeasureScale - Slot->GetOffsets().Left - Slot->GetOffsets().Right;
+							if (Candidate > 16.f) WrapPx = Candidate;
+						}
+						else if (const FWowFrameDef* PDef = Ctx->FrameManager->GetFrameDef(ParentHandle); PDef && PDef->Width > 16.f)
+						{
+							const float Candidate = PDef->Width * MeasureScale - Slot->GetOffsets().Left - Slot->GetOffsets().Right;
+							if (Candidate > 16.f) WrapPx = Candidate;
+						}
+					}
+				}
+			}
+		}
+		return WrapPx;
 	}
 }
 
@@ -1638,8 +1711,8 @@ static int LR_GetSize(lua_State* L, UWidget* Widget, bool bWidth)
 			FWowLuaContext* MeasureCtx = WowLuaApi::GetContext(L);
 			const float MeasureScale = (MeasureCtx && MeasureCtx->FrameManager) ? FMath::Max(0.01f, MeasureCtx->FrameManager->GetUIScale()) : 1.0f;
 			float MeasuredW = 0.f, MeasuredH = 0.f;
-			const float WrapUnits = bWidth ? 0.f : RegionNumberField(L, 1, "__width", 0.f);
-			if (WowTextMeasure::MeasurePx(Text, WrapUnits * MeasureScale, MeasuredW, MeasuredH))
+			const float WrapPx = bWidth ? 0.f : WowTextMeasure::ResolveWrapPx(L, 1, Text, MeasureScale);
+			if (WowTextMeasure::MeasurePx(Text, WrapPx, MeasuredW, MeasuredH))
 			{
 				const float Measured = (bWidth ? MeasuredW : MeasuredH) / MeasureScale;
 				if (Measured > 0.f || !bWidth)
@@ -3304,8 +3377,12 @@ static int LF_FontStringSetFont(lua_State* L)
 
 	if (UTextBlock* TextBlock = GetTextBlockWidgetForTable(L, 1))
 	{
+		FWowLuaContext* Ctx = WowLuaApi::GetContext(L);
+		const float Scale = (Ctx && Ctx->FrameManager) ? FMath::Max(0.1f, Ctx->FrameManager->GetUIScale()) : 1.0f;
 		FSlateFontInfo FontInfo = TextBlock->GetFont();
-		FontInfo.Size = FMath::RoundToInt(FontSize);
+		// Convert WoW 96-DPI pixel height to Slate 72-DPI points (* 0.75) and apply UIScale,
+		// matching WowFrameManager and LF_CreateFontString so addon text is not 33% oversized.
+		FontInfo.Size = FMath::Max(6, FMath::RoundToInt(FontSize * Scale * 0.75f));
 		// Flags "OUTLINE" / "THICKOUTLINE" (addons such as ElvUI outline most of their text).
 		const FString FlagText = FString(UTF8_TO_TCHAR(Flags)).ToUpper();
 		FontInfo.OutlineSettings.OutlineSize = FlagText.Contains(TEXT("THICKOUTLINE")) ? 2 : FlagText.Contains(TEXT("OUTLINE")) ? 1 : 0;
@@ -3377,8 +3454,12 @@ static int LF_FontStringGetStringWidth(lua_State* L)
 			return 1;
 		}
 	}
-	// Rough estimate: average character width is ~0.5 * font height
-	float Width = static_cast<float>(Text.Len()) * FontSize * 0.5f;
+	// CJK-aware fallback estimate: fullwidth CJK glyphs are ~1.0 * font height, ASCII ~0.55.
+	float Width = 0.0f;
+	for (TCHAR Ch : Text)
+	{
+		Width += (Ch >= 0x1100) ? (FontSize * 1.0f) : (FontSize * 0.55f);
+	}
 	lua_pushnumber(L, Width);
 	return 1;
 }
@@ -3429,9 +3510,10 @@ static int LF_FontStringGetStringHeight(lua_State* L)
 	{
 		FWowLuaContext* Ctx = WowLuaApi::GetContext(L);
 		const float S = (Ctx && Ctx->FrameManager) ? FMath::Max(0.01f, Ctx->FrameManager->GetUIScale()) : 1.0f;
-		// r363: measured and wrapped at the font string's width, like the client.
+		// r363: measured and wrapped at the font string's effective width (including XML WrapTextAt & stretched anchors).
 		float MeasuredW = 0.f, MeasuredH = 0.f;
-		if (WowTextMeasure::MeasurePx(Text, RegionNumberField(L, 1, "__width", 0.f) * S, MeasuredW, MeasuredH)) Height = MeasuredH / S;
+		const float WrapPx = WowTextMeasure::ResolveWrapPx(L, 1, Text, S);
+		if (WowTextMeasure::MeasurePx(Text, WrapPx, MeasuredW, MeasuredH)) Height = MeasuredH / S;
 		if (Height <= 0.f) Height = Text->GetDesiredSize().Y / S;
 		if (Height <= 0.f) Height = Text->GetFont().Size / S;
 	}
@@ -6463,6 +6545,9 @@ static const luaL_Reg FrameMethods[] =
 	// Texture methods on frames
 	{"SetRotation", LF_ModelSetRotation},
 	{"SetSequence", [](lua_State* L) -> int { return 0; }},
+	{"SetSequenceTime", [](lua_State* L) -> int { return 0; }},
+	{"SetModelScale", [](lua_State* L) -> int { return 0; }},
+	{"GetModelScale", [](lua_State* L) -> int { lua_pushnumber(L, 1.0); return 1; }},
 	{"SetDesaturated", [](lua_State* L) -> int { return 0; }},
 	{"IsDesaturated", [](lua_State* L) -> int { lua_pushboolean(L, 0); return 1; }},
 	{"SetBlendMode", LF_TextureSetBlendMode},
@@ -6487,6 +6572,8 @@ static const luaL_Reg FrameMethods[] =
 
 	// Button methods
 	{"SetMotionScriptsWhileDisabled", [](lua_State* L) -> int { return 0; }},
+	{"SetPushedTextOffset", [](lua_State* L) -> int { return 0; }},
+	{"GetPushedTextOffset", [](lua_State* L) -> int { lua_pushnumber(L, 0); lua_pushnumber(L, 0); return 2; }},
 
 	// Missing common methods
 	{"SetPadding", [](lua_State* L) -> int { return 0; }},

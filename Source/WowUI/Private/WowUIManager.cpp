@@ -880,6 +880,63 @@ R"LUA(
                     PanelTemplates_SetNumTabs(CharacterFrame, 5)
                     if PanelTemplates_SetTab then pcall(PanelTemplates_SetTab, CharacterFrame, 1) end
                 end
+                if not PlayerArrowFrame and CreateFrame then
+                    PlayerArrowFrame = CreateFrame("Model", "PlayerArrowFrame", WorldMapButton or UIParent)
+                    if PlayerArrowFrame then PlayerArrowFrame:Hide() end
+                end
+                if not PlayerArrowEffectFrame and CreateFrame then
+                    PlayerArrowEffectFrame = CreateFrame("Model", "PlayerArrowEffectFrame", WorldMapButton or UIParent)
+                    if PlayerArrowEffectFrame then PlayerArrowEffectFrame:Hide() end
+                end
+                if InterfaceOptionsFrame then
+                    if not InterfaceOptionsFrame.numTabs and PanelTemplates_SetNumTabs then
+                        PanelTemplates_SetNumTabs(InterfaceOptionsFrame, 2)
+                        if PanelTemplates_SetTab then pcall(PanelTemplates_SetTab, InterfaceOptionsFrame, 1) end
+                    end
+                    -- Prevent overlapping Blizzard & AddOn panels (e.g. Controls overlapping Mapster) when switching categories.
+                    if not InterfaceOptionsFrame.__wowPanelFix then
+                        InterfaceOptionsFrame.__wowPanelFix = true
+                        local function HideAllInterfacePanels(keep)
+                            local container = InterfaceOptionsFramePanelContainer
+                            if container and container.displayedPanel and container.displayedPanel ~= keep then
+                                pcall(function() container.displayedPanel:Hide() end)
+                            end
+                            local function hideList(list)
+                                if type(list) ~= "table" then return end
+                                for _, cat in ipairs(list) do
+                                    if type(cat) == "table" and cat ~= keep and cat.Hide then
+                                        pcall(function() cat:Hide() end)
+                                    end
+                                end
+                            end
+                            hideList(INTERFACEOPTIONS_LOCALIZED_CATEGORIES)
+                            hideList(INTERFACEOPTIONS_ADDONCATEGORIES)
+                            if InterfaceOptionsControlsPanel and InterfaceOptionsControlsPanel ~= keep and InterfaceOptionsControlsPanel.Hide then
+                                pcall(function() InterfaceOptionsControlsPanel:Hide() end)
+                            end
+                        end
+                        if InterfaceOptionsFrame_OpenToCategory then
+                            local origOpen = InterfaceOptionsFrame_OpenToCategory
+                            InterfaceOptionsFrame_OpenToCategory = function(panel)
+                                HideAllInterfacePanels(nil)
+                                local ok = pcall(origOpen, panel)
+                                local shown = InterfaceOptionsFramePanelContainer and InterfaceOptionsFramePanelContainer.displayedPanel
+                                if shown then HideAllInterfacePanels(shown) end
+                                if InterfaceOptionsFrameCategories_Update then pcall(InterfaceOptionsFrameCategories_Update) end
+                                if InterfaceOptionsFrameAddOns_Update then pcall(InterfaceOptionsFrameAddOns_Update) end
+                                return ok
+                            end
+                        end
+                        if InterfaceOptionsList_DisplayPanel then
+                            local origDisp = InterfaceOptionsList_DisplayPanel
+                            InterfaceOptionsList_DisplayPanel = function(frame)
+                                HideAllInterfacePanels(frame)
+                                pcall(origDisp, frame)
+                                if frame then HideAllInterfacePanels(frame) end
+                            end
+                        end
+                    end
+                end
                 if InboxFrame and not InboxFrame.pageNum then InboxFrame.pageNum = 1 end
                 if GearManagerDialogPopup and not GearManagerDialogPopup.SetSelection and GearManagerDialogPopup_OnLoad then
                     pcall(GearManagerDialogPopup_OnLoad, GearManagerDialogPopup)

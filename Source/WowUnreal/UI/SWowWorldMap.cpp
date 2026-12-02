@@ -7,6 +7,7 @@
 #include "WowEntity.h"
 #include "WowNetwork/Public/WowPacketHandler.h"
 #include "WowWindowStyle.h"
+#include "WowLocalizedStrings.h"
 #include "Formats/Dbc/DbcStore.h"
 #include "WowSatelliteTiles.h"
 #include "Engine/Texture2D.h"
@@ -244,20 +245,20 @@ void SWowWorldMap::Construct(const FArguments&,UWowUIManager* InUI,FMpqManager* 
  .Visibility_Lambda([this](){return Data.Areas.IsValidIndex(Selected)&&Data.Areas[Selected].bDungeon?EVisibility::Visible:EVisibility::Collapsed;})
  .Text_Lambda([this](){return FText::FromString(bRouteOverlay?TEXT("Routes: On"):TEXT("Routes: Off"));})
  .OnClicked_Lambda([this](){bRouteOverlay=!bRouteOverlay;return FReply::Handled();})]
- +SHorizontalBox::Slot().AutoWidth().Padding(6,0)[SNew(SButton).ButtonStyle(FWowWindowStyle::Button()).Text(FText::FromString(TEXT("Zoom Out")))
+ +SHorizontalBox::Slot().AutoWidth().Padding(6,0)[SNew(SButton).ButtonStyle(FWowWindowStyle::Button()).Text(FText::FromString(FWowLocalizedStrings::Get().Global(TEXT("WORLD_MAP_ZOOM_OUT"), *FWowLocalizedStrings::CustomUi(TEXT("Zoom Out"), TEXT("缩小"), TEXT("縮小")))))
  .IsEnabled_Lambda([this](){return ParentOf(Selected)!=INDEX_NONE||ViewZoom>1.001f;})
  .OnClicked_Lambda([this](){GoUp();return FReply::Handled();})]
- +SHorizontalBox::Slot().AutoWidth().Padding(6,0)[SNew(SButton).ButtonStyle(FWowWindowStyle::Button()).Text(FText::FromString(TEXT("Current zone")))
+ +SHorizontalBox::Slot().AutoWidth().Padding(6,0)[SNew(SButton).ButtonStyle(FWowWindowStyle::Button()).Text(FText::FromString(FWowLocalizedStrings::CustomUi(TEXT("Current zone"), TEXT("当前区域"), TEXT("目前區域"))))
  .OnClicked_Lambda([this](){Current();return FReply::Handled();})]
  // Map style button: shows the style on screen, like "Routes: On" (Stefan 11.10: it named the next
  // style, so on Satellite v2 it read "Classic map"); the tooltip says what a click switches to.
  // Satellite v2 = our own top-down renders recorded while playing (r295), Blizzard's satellite
  // tiles where none is recorded yet.
  +SHorizontalBox::Slot().AutoWidth().Padding(6,0)[SNew(SButton).ButtonStyle(FWowWindowStyle::Button())
- .ToolTipText_Lambda([this](){return FText::FromString(!Satellite?TEXT("Click for Blizzard's satellite map")
-  :!bSatelliteV2?TEXT("Click for Satellite v2: our own renders of the places you have been, Blizzard's satellite elsewhere")
-  :TEXT("Click for the classic drawn map"));})
- .Text_Lambda([this](){return FText::FromString(!Satellite?TEXT("Map: Classic"):!bSatelliteV2?TEXT("Map: Satellite"):TEXT("Map: Satellite v2"));})
+ .ToolTipText_Lambda([this](){return FText::FromString(!Satellite?FWowLocalizedStrings::CustomUi(TEXT("Click for Blizzard's satellite map"), TEXT("点击切换为暴雪卫星地图"), TEXT("點擊切換為暴雪衛星地圖"))
+  :!bSatelliteV2?FWowLocalizedStrings::CustomUi(TEXT("Click for Satellite v2: our own renders of the places you have been, Blizzard's satellite elsewhere"), TEXT("点击切换为高清卫星图 v2（已探索区域使用实时渲染）"), TEXT("點擊切換為高清衛星圖 v2（已探索區域使用即時渲染）"))
+  :FWowLocalizedStrings::CustomUi(TEXT("Click for the classic drawn map"), TEXT("点击切换为经典手绘地图"), TEXT("點擊切換為經典手繪地圖")));})
+ .Text_Lambda([this](){return FText::FromString(!Satellite?FWowLocalizedStrings::CustomUi(TEXT("Map: Classic"), TEXT("地图：经典"), TEXT("地圖：經典")):!bSatelliteV2?FWowLocalizedStrings::CustomUi(TEXT("Map: Satellite"), TEXT("地图：卫星"), TEXT("地圖：衛星")):FWowLocalizedStrings::CustomUi(TEXT("Map: Satellite v2"), TEXT("地图：卫星 v2"), TEXT("地圖：衛星 v2")));})
  .IsEnabled_Lambda([this](){return !(Data.Areas.IsValidIndex(Selected)&&Data.Areas[Selected].bDungeon)||(HasSatellite(Selected)&&Data.FloorsFor(Data.Areas[Selected]).Num()>0);})
  .OnClicked_Lambda([this]()
  {
@@ -325,8 +326,8 @@ void SWowWorldMap::Construct(const FArguments&,UWowUIManager* InUI,FMpqManager* 
   if(Tiles.IsEmpty())return FText::FromString(TEXT("No map artwork available for this area."));
   if(bRouteOverlay&&Data.Areas.IsValidIndex(Selected)&&Data.Areas[Selected].bDungeon)
    return FText::FromString(TEXT("Routes: no route data connected yet (Keystone.guru overlay comes next)."));
-  if(HoverTarget!=INDEX_NONE)return FText::FromString(ViewName(HoverTarget)+TEXT("   (click to open)"));
-  return FText::FromString(TEXT("Wheel: zoom   Drag: move   Left-click: open area   Right-click: zoom out"));
+  if(HoverTarget!=INDEX_NONE)return FText::FromString(ViewName(HoverTarget)+FWowLocalizedStrings::CustomUi(TEXT("   (click to open)"), TEXT("   (点击打开)"), TEXT("   (點擊開啟)")));
+  return FText::FromString(FWowLocalizedStrings::CustomUi(TEXT("Wheel: zoom   Drag: move   Left-click: open area   Right-click: zoom out"), TEXT("滚轮：缩放   拖动：移动   左键：打开区域   右键：缩小"), TEXT("滾輪：縮放   拖曳：移動   左鍵：開啟區域   右鍵：縮小")));
  });
  // r336 (Stefan 14.10: "coordinates for player and mouse on the world map"): zone coordinates
  // (0-100, as map addons and /way show them) of you and of the point under the mouse.
@@ -335,11 +336,11 @@ void SWowWorldMap::Construct(const FArguments&,UWowUIManager* InUI,FMpqManager* 
   .Text_Lambda([this]()
   {
    FString Text;FVector2D Pos;float Facing=0.f;
-   if(!bTaxiMode&&PlayerOnView(Selected,Pos,Facing))Text=FString::Printf(TEXT("Player: %.1f, %.1f"),Pos.X*100.0,Pos.Y*100.0);
+   if(!bTaxiMode&&PlayerOnView(Selected,Pos,Facing))Text=FString::Printf(TEXT("%s: %.1f, %.1f"),*FWowLocalizedStrings::CustomUi(TEXT("Player"), TEXT("玩家"), TEXT("玩家")),Pos.X*100.0,Pos.Y*100.0);
    if(GWowMapCursor.X>=0.0&&GWowMapCursor.X<=1.0&&GWowMapCursor.Y>=0.0&&GWowMapCursor.Y<=1.0)
    {
     if(!Text.IsEmpty())Text+=TEXT("      ");
-    Text+=FString::Printf(TEXT("Cursor: %.1f, %.1f"),GWowMapCursor.X*100.0,GWowMapCursor.Y*100.0);
+    Text+=FString::Printf(TEXT("%s: %.1f, %.1f"),*FWowLocalizedStrings::CustomUi(TEXT("Cursor"), TEXT("鼠标"), TEXT("游標")),GWowMapCursor.X*100.0,GWowMapCursor.Y*100.0);
    }
    return FText::FromString(Text);
   });
@@ -362,7 +363,7 @@ void SWowWorldMap::Construct(const FArguments&,UWowUIManager* InUI,FMpqManager* 
  MapFrame->AddSlot().Position(MP(10.f,69.f)).Size(MP(1002.f,668.f))[MapArea];
  MapFrame->AddSlot().Position(MP(0.f,3.f)).Size(MP(1024.f,18.f))
  [SNew(STextBlock).Justification(ETextJustify::Center).Font(FWowWindowStyle::TitleFont(11)).ColorAndOpacity(FWowWindowStyle::Gold())
-  .ShadowOffset(FVector2D(1,1)).ShadowColorAndOpacity(FLinearColor::Black).Text(FText::FromString(TEXT("World Map")))];
+  .ShadowOffset(FVector2D(1,1)).ShadowColorAndOpacity(FLinearColor::Black).Text(FText::FromString(FWowLocalizedStrings::Get().Global(TEXT("WORLD_MAP"), TEXT("World Map"))))];
  MapFrame->AddSlot().Position(MP(18.f,34.f)).Size(FVector2D(988.f*MapFrameScale,26.f))[MapControls];
  MapFrame->AddSlot().Position(MP(996.f,-4.f)).Size(MP(32.f,32.f))
  [SNew(SButton).ButtonStyle(FCoreStyle::Get(),"NoBorder").ContentPadding(0)
@@ -385,17 +386,17 @@ void SWowWorldMap::Construct(const FArguments&,UWowUIManager* InUI,FMpqManager* 
 
 FString SWowWorldMap::ViewName(int32 View)const
 {
- if(View==WorldView)return TEXT("World");
- if(View==CosmicView)return TEXT("Azeroth / Outland");
- if(!Data.Areas.IsValidIndex(View))return TEXT("World Map");
+ if(View==WorldView)return FWowLocalizedStrings::CustomUi(TEXT("World"), TEXT("艾泽拉斯"), TEXT("艾澤拉斯"));
+ if(View==CosmicView)return FWowLocalizedStrings::CustomUi(TEXT("Azeroth / Outland"), TEXT("艾泽拉斯 / 外域"), TEXT("艾澤拉斯 / 外域"));
+ if(!Data.Areas.IsValidIndex(View))return FWowLocalizedStrings::Get().Global(TEXT("WORLD_MAP"), TEXT("World Map"));
  const auto& A=Data.Areas[View];
  if(A.bSynthetic)return A.Name;
  if(A.Area==0)
  {
-  if(A.Map==MapEasternKingdoms)return TEXT("Eastern Kingdoms");
-  if(A.Map==MapKalimdor)return TEXT("Kalimdor");
-  if(A.Map==MapOutland)return TEXT("Outland");
-  if(A.Map==MapNorthrend)return TEXT("Northrend");
+  if(A.Map==MapEasternKingdoms)return FWowLocalizedStrings::CustomUi(TEXT("Eastern Kingdoms"), TEXT("东部王国"), TEXT("東部王國"));
+  if(A.Map==MapKalimdor)return FWowLocalizedStrings::CustomUi(TEXT("Kalimdor"), TEXT("卡利姆多"), TEXT("卡林多"));
+  if(A.Map==MapOutland)return FWowLocalizedStrings::CustomUi(TEXT("Outland"), TEXT("外域"), TEXT("外域"));
+  if(A.Map==MapNorthrend)return FWowLocalizedStrings::CustomUi(TEXT("Northrend"), TEXT("诺森德"), TEXT("北裂境"));
  }
  const auto* Area=FDbcStore::Get().AreaTable().GetById(A.Area);
  return Area?Area->Name:A.Folder;

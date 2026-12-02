@@ -29,7 +29,7 @@ static TMap<const FWowLuaVM*, SIZE_T>& WowLuaLastFullCollect()
 	return Usage;
 }
 
-FWowLuaVM::FWowLuaVM() { MemoryLimit = static_cast<SIZE_T>(512) * 1024 * 1024; }
+FWowLuaVM::FWowLuaVM() { MemoryLimit = static_cast<SIZE_T>(1024) * 1024 * 1024; }
 FWowLuaVM::~FWowLuaVM() { Shutdown(); WowLuaLastFullCollect().Remove(this); }
 
 // ── Memory Allocator ─────────────────────────────────────────────────────────────
@@ -223,6 +223,45 @@ void FWowLuaVM::SandboxGlobals()
 	// Remove dangerous modules
 	for (const char* n : {"io","os","debug","loadfile","dofile","require","package"})
 	{ lua_pushnil(L); lua_setglobal(L, n); }
+
+	// WoW 3.3.5a extends Lua 5.1 string.format with POSIX positional specifiers (%1$s, %2$d),
+	// heavily used by zhCN/zhTW GlobalStrings.lua (combat log, tooltips, quest text).
+	static const char* PositionalFormatPatch = R"LUA(
+do
+	local raw_format = string.format
+	local function wow_format(fmt, ...)
+		if type(fmt) ~= "string" or not string.find(fmt, "$", 1, true) then
+			return raw_format(fmt, ...)
+		end
+		local args = { ... }
+		local ordered = {}
+		local idx = 0
+		local seq = 0
+		local rewritten = string.gsub(fmt, "%%(%%?)(%d*)(%$?)([%+%-0# ]*%d*%.?%d*[a-zA-Z]?)", function(esc, pos, dollar, spec)
+			if esc == "%" then return "%%" .. pos .. dollar .. spec end
+			if dollar == "$" and pos ~= "" then
+				idx = idx + 1
+				ordered[idx] = args[tonumber(pos)]
+				return "%" .. spec
+			elseif spec ~= "" then
+				seq = seq + 1
+				idx = idx + 1
+				ordered[idx] = args[seq]
+				return "%" .. pos .. spec
+			end
+			return "%" .. pos .. dollar .. spec
+		end)
+		return raw_format(rewritten, unpack(ordered, 1, idx))
+	end
+	string.format = wow_format
+	format = wow_format
+end
+)LUA";
+	if (luaL_dostring(L, PositionalFormatPatch) != 0)
+	{
+		UE_LOG(LogWowLua, Warning, TEXT("Positional string.format patch failed: %s"), UTF8_TO_TCHAR(lua_tostring(L, -1)));
+		lua_pop(L, 1);
+	}
 #endif
 }
 
