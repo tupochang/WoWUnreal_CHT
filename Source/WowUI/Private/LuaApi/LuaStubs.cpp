@@ -7193,7 +7193,7 @@ void WowLuaApi::RegisterStubs(lua_State* L)
     // Security/Addon
     lua_register(L, "issecure", [](lua_State* L2) -> int { lua_pushboolean(L2, 1); return 1; });
     lua_register(L, "issecurevariable", [](lua_State* L2) -> int {
-        lua_pushboolean(L2, 1);
+        lua_pushboolean(L2, 0);
         lua_pushstring(L2, "");
         return 2;
     });

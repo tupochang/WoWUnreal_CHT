@@ -36,9 +36,11 @@ public:
 		ESlateDrawEffect Effect = ESlateDrawEffect::None;
 		if (Image->IsAdditive())
 		{
-			// Premultiplied blend (One, InvSrcAlpha) with zero vertex alpha and the texture alpha
-			// ignored: dest + rgb, the client's ADD blend.
-			Tint.R *= Tint.A; Tint.G *= Tint.A; Tint.B *= Tint.A; Tint.A = 0.f;
+			// Premultiplied blend (One, InvSrcAlpha) with near-zero vertex alpha and the texture alpha
+			// ignored: dest + rgb, the client's ADD blend. Use 0.001f (not 0.f) so UE 5.8's
+			// FSlateDrawElement::ShouldCull (InTint.A < UE_KINDA_SMALL_NUMBER = 1e-4) does not drop
+			// the element, while 8-bit PackVertexColor(0.001f) still quantizes to 0 for pure additive.
+			Tint.R *= Tint.A; Tint.G *= Tint.A; Tint.B *= Tint.A; Tint.A = 0.001f;
 			Effect = ESlateDrawEffect::PreMultipliedAlpha | ESlateDrawEffect::IgnoreTextureAlpha;
 		}
 		FSlateDrawElement::MakeBox(OutDrawElements, LayerId, Geometry.ToPaintGeometry(), &Brush, Effect, Tint);

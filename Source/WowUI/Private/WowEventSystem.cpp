@@ -1012,7 +1012,13 @@ static bool ShouldCompileOnLoadFunctionHandler(const FString& FunctionName)
 		// Blizzard_Calendar (load on demand): CalendarFrame_OnLoad creates the 42 day buttons and
 		// the dropdowns/pickers set themselves up in their own OnLoad. Skipped, the window opened
 		// with no days at all and OnShow failed on CalendarDayButtons[1] (Stefan 11.10).
-		FunctionName.StartsWith(TEXT("Calendar"), ESearchCase::CaseSensitive);
+		FunctionName.StartsWith(TEXT("Calendar"), ESearchCase::CaseSensitive) ||
+		// WorldMap dropdowns set their width via UIDropDownMenu_SetWidth in OnLoad; skipping OnLoad
+		// left Continent/Zone/Minimap dropdowns at 40px wide so their labels overlapped.
+		FunctionName == TEXT("WorldMapContinentDropDown_OnLoad") ||
+		FunctionName == TEXT("WorldMapZoneDropDown_OnLoad") ||
+		FunctionName == TEXT("WorldMapZoneMinimapDropDown_OnLoad") ||
+		FunctionName == TEXT("WorldMapLevelDropDown_OnLoad");
 }
 
 #if HAS_LUA

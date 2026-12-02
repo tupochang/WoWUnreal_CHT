@@ -17725,8 +17725,10 @@ void AWowGameplayController::UpdateQuestTracker()
 
 	if (QuestTrackerTitleText.IsValid())
 	{
+		const FString ObjLabel = UIManager ? UIManager->GetGlobalString(TEXT("OBJECTIVES_TRACKER_LABEL")) : FString();
+		const FString TrackerTitle = ObjLabel.IsEmpty() ? TEXT("Objectives") : ObjLabel;
 		QuestTrackerTitleText->SetText(FText::FromString(
-			FString::Printf(TEXT("Objectives (%d)"), QuestsShown)));
+			FString::Printf(TEXT("%s (%d)"), *TrackerTitle, QuestsShown)));
 	}
 	if (QuestTrackerContainerWidget.IsValid())
 	{

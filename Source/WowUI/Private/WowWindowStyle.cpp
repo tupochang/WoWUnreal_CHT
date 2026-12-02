@@ -298,9 +298,10 @@ int32 SWowAddImage::OnPaint(const FPaintArgs& Args, const FGeometry& Geometry,
     const FSlateBrush* Brush = Image.Get();
     if (!Brush) return Layer;
     FLinearColor Tint = Color.Get() * Style.GetColorAndOpacityTint();
-    // Premultiplied blend (One, InvSrcAlpha) with the texture alpha ignored and a zero vertex
-    // alpha gives dest + rgb: additive, like the original client's ADD blend mode.
-    Tint.R *= Tint.A; Tint.G *= Tint.A; Tint.B *= Tint.A; Tint.A = 0.f;
+    // Premultiplied blend (One, InvSrcAlpha) with the texture alpha ignored and near-zero vertex
+    // alpha (> UE_KINDA_SMALL_NUMBER to avoid UE 5.8 ShouldCull, yet quantizing to 0 in 8-bit):
+    // dest + rgb additive, like the original client's ADD blend mode.
+    Tint.R *= Tint.A; Tint.G *= Tint.A; Tint.B *= Tint.A; Tint.A = 0.001f;
     FSlateDrawElement::MakeBox(Elements, Layer, Geometry.ToPaintGeometry(), Brush,
         ESlateDrawEffect::PreMultipliedAlpha | ESlateDrawEffect::IgnoreTextureAlpha, Tint);
     return Layer;

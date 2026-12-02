@@ -966,8 +966,20 @@ function __WowWatchFrameWatchdog()
     if button and wf.collapsed and WatchFrame_Expand then
         local okEnabled, enabled = pcall(button.IsEnabled, button)
         if wf.simpleMode or (okEnabled and enabled == false) or (okEnabled and enabled == nil) then
-            WatchFrame_Expand(wf)
-            if __WowLog then __WowLog("WatchFrame: was collapsed with no usable button - expanded") end
+            pcall(WatchFrame_Expand, wf)
+            -- If WatchFrame_Expand still left the tracker collapsed (e.g. SexyMap\General.lua's
+            -- WatchFrame_Update hook re-collapsing it) while quests are watched and no stock lines
+            -- are drawn, clear collapsed and hide WatchFrame so the native objectives tracker takes over.
+            if wf.collapsed and watches > 0 and textLines == 0 then
+                wf.collapsed = nil
+                if wf:IsShown() then
+                    wf:Hide()
+                    wf.__wowStockEmpty = true
+                end
+                if __WowLog then __WowLog("WatchFrame: stuck collapsed with no stock lines - using native objectives list") end
+            elseif __WowLog then
+                __WowLog("WatchFrame: was collapsed with no usable button - expanded")
+            end
         end
     end
     if button then
@@ -1028,6 +1040,48 @@ end
 function __WowWatchFrameSetLineInfo() return wowSetLineCalls, wowSetLineLast end
 function __WowWatchFrameTick()
     WowWrapSetLine()
+    -- Keep WorldMapFrame dropdowns, DetailFrame and quest panels cleanly aligned when shown
+    -- (Mapster leaves WorldMapDetailFrame at XML -726,-99 while DFScale==1 and skips DropDown OnLoad).
+    if WorldMapFrame and WorldMapFrame:IsShown() then
+        if UIDropDownMenu_SetWidth then
+            local function EnsureDDWidth(dd, w)
+                if dd and (dd:GetWidth() or 0) < 100 then
+                    pcall(UIDropDownMenu_SetWidth, dd, w)
+                    if (dd:GetWidth() or 0) < w then dd:SetWidth(w + 40) end
+                end
+            end
+            EnsureDDWidth(WorldMapZoneMinimapDropDown, 130)
+            EnsureDDWidth(WorldMapContinentDropDown, 130)
+            EnsureDDWidth(WorldMapZoneDropDown, 130)
+            EnsureDDWidth(WorldMapLevelDropDown, 110)
+        end
+        if WorldMapLevelDropDown and WorldMapLevelDropDown:IsShown() then
+            local levels = GetNumDungeonMapLevels and GetNumDungeonMapLevels() or 0
+            if levels == 0 then WorldMapLevelDropDown:Hide() end
+        end
+        if WorldMapDetailFrame and WorldMapPositioningGuide then
+            local dfScale = WorldMapDetailFrame.GetScale and WorldMapDetailFrame:GetScale() or 1
+            if dfScale >= 0.95 then
+                local wmfL = WorldMapFrame:GetLeft() or 0
+                local dfL = WorldMapDetailFrame:GetLeft() or 0
+                if dfL < wmfL - 2 then
+                    WorldMapDetailFrame:ClearAllPoints()
+                    WorldMapDetailFrame:SetPoint("TOPLEFT", WorldMapPositioningGuide, "TOP", -502, -69)
+                    if WorldMapButton then
+                        WorldMapButton:ClearAllPoints()
+                        WorldMapButton:SetAllPoints(WorldMapDetailFrame)
+                    end
+                    if WorldMapPOIFrame then
+                        WorldMapPOIFrame:ClearAllPoints()
+                        WorldMapPOIFrame:SetAllPoints(WorldMapDetailFrame)
+                    end
+                end
+                if WorldMapQuestScrollFrame and WorldMapQuestScrollFrame:IsShown() then WorldMapQuestScrollFrame:Hide() end
+                if WorldMapQuestDetailScrollFrame and WorldMapQuestDetailScrollFrame:IsShown() then WorldMapQuestDetailScrollFrame:Hide() end
+                if WorldMapQuestRewardScrollFrame and WorldMapQuestRewardScrollFrame:IsShown() then WorldMapQuestRewardScrollFrame:Hide() end
+            end
+        end
+    end
     if __WowWatchHooked then return __WowWatchFrameWatchdog() end
     if not WatchFrame or not WatchFrameLinkButtonTemplate_OnLeftClick or not RunBinding then return end
     __WowWatchHooked = true

@@ -881,7 +881,18 @@ static void ApplyRegionLayout(lua_State* L, int Idx, UWidget* Widget)
 		{
 			const FVector2D Desired = Widget->GetDesiredSize();
 			if (!bStretchX) O.Right = Desired.X;
-			if (!bStretchY) O.Bottom = Desired.Y;
+			if (!bStretchY)
+			{
+				O.Bottom = Desired.Y;
+				// Before Slate's first layout prepass, GetDesiredSize().Y is 0. Disabling AutoSize
+				// with O.Bottom == 0 on a vertically-centered UTextBlock (e.g. ReputationBar1FactionName
+				// after SetWidth(135)) collapses its box to 0px and pushes CJK glyphs onto the row border.
+				if (Text && O.Bottom <= 0.f && FSlateApplication::IsInitialized() && FSlateApplication::Get().GetRenderer())
+				{
+					const float LineH = static_cast<float>(FSlateApplication::Get().GetRenderer()->GetFontMeasureService()->GetMaxCharacterHeight(Text->GetFont()));
+					if (LineH > 0.f) O.Bottom = LineH;
+				}
+			}
 		}
 		bool bChanged = false;
 		if (!bStretchX && Width > 0.f) { O.Right = Width * S; bChanged = true; }
@@ -943,8 +954,14 @@ static void ApplyRegionLayout(lua_State* L, int Idx, UWidget* Widget)
 			float Size = (Axis == 0 ? Width : Height) * S;
 			if (Size <= 0.f && Text && Axis == 1 && Width > 0.f)
 			{
-				// Fixed-width text without a height: one line of the current font.
-				Size = Text->GetFont().Size * 1.25f * S;
+				// Fixed-width text without a height: one line of the current font (use actual Slate
+				// glyph height so CJK fonts do not hang below a too-short box).
+				float MeasuredLineH = 0.f;
+				if (FSlateApplication::IsInitialized() && FSlateApplication::Get().GetRenderer())
+				{
+					MeasuredLineH = static_cast<float>(FSlateApplication::Get().GetRenderer()->GetFontMeasureService()->GetMaxCharacterHeight(Text->GetFont()));
+				}
+				Size = MeasuredLineH > 0.f ? MeasuredLineH : Text->GetFont().Size * 1.25f * S;
 			}
 			if (Size <= 0.f) bNeedsAutoSize = true;
 			Trail = Size;
@@ -1827,9 +1844,18 @@ static int LF_SetPoint(lua_State* L)
 		lua_pop(L, 1);
 		if (UWidget* RegionWidget = GetRegionWidget(L, 3); RegionWidget && RegionParent >= 0)
 			Ctx->FrameManager->NoteRegionMoved(Anchor.RelativeTo, RegionWidget, RegionParent);
-		Anchor.RelativePoint = ParseAnchorPoint(luaL_optstring(L, 4, PointStr));
-		Anchor.OffsetX = static_cast<float>(luaL_optnumber(L, 5, 0));
-		Anchor.OffsetY = static_cast<float>(luaL_optnumber(L, 6, 0));
+		if (lua_type(L, 4) == LUA_TSTRING)
+		{
+			Anchor.RelativePoint = ParseAnchorPoint(lua_tostring(L, 4));
+			Anchor.OffsetX = static_cast<float>(luaL_optnumber(L, 5, 0));
+			Anchor.OffsetY = static_cast<float>(luaL_optnumber(L, 6, 0));
+		}
+		else
+		{
+			Anchor.RelativePoint = Anchor.Point;
+			Anchor.OffsetX = static_cast<float>(luaL_optnumber(L, 4, 0));
+			Anchor.OffsetY = static_cast<float>(luaL_optnumber(L, 5, 0));
+		}
 	}
 	else if (lua_istable(L, 3))
 	{
@@ -1838,10 +1864,20 @@ static int LF_SetPoint(lua_State* L)
 			Anchor.RelativeTo = UTF8_TO_TCHAR(lua_tostring(L, -1));
 		lua_pop(L, 1);
 
-		// When relativeTo is a frame, arg4 = relativePoint, arg5 = x, arg6 = y
-		Anchor.RelativePoint = ParseAnchorPoint(luaL_optstring(L, 4, PointStr));
-		Anchor.OffsetX = static_cast<float>(luaL_optnumber(L, 5, 0));
-		Anchor.OffsetY = static_cast<float>(luaL_optnumber(L, 6, 0));
+		// When relativeTo is a frame, support both SetPoint(pt, rel, relPt, x, y)
+		// and the 4-arg WoW shorthand SetPoint(pt, rel, x, y) (e.g. Mapster CloseButton).
+		if (lua_type(L, 4) == LUA_TSTRING)
+		{
+			Anchor.RelativePoint = ParseAnchorPoint(lua_tostring(L, 4));
+			Anchor.OffsetX = static_cast<float>(luaL_optnumber(L, 5, 0));
+			Anchor.OffsetY = static_cast<float>(luaL_optnumber(L, 6, 0));
+		}
+		else
+		{
+			Anchor.RelativePoint = Anchor.Point;
+			Anchor.OffsetX = static_cast<float>(luaL_optnumber(L, 4, 0));
+			Anchor.OffsetY = static_cast<float>(luaL_optnumber(L, 5, 0));
+		}
 	}
 	else if (lua_type(L, 3) == LUA_TSTRING)
 	{
@@ -1859,11 +1895,20 @@ static int LF_SetPoint(lua_State* L)
 		}
 		else
 		{
-			// SetPoint("POINT", "frameName", "RELATIVEPOINT", x, y)
+			// SetPoint("POINT", "frameName", "RELATIVEPOINT", x, y) or SetPoint("POINT", "frameName", x, y)
 			Anchor.RelativeTo = UTF8_TO_TCHAR(Arg3);
-			Anchor.RelativePoint = ParseAnchorPoint(luaL_optstring(L, 4, PointStr));
-			Anchor.OffsetX = static_cast<float>(luaL_optnumber(L, 5, 0));
-			Anchor.OffsetY = static_cast<float>(luaL_optnumber(L, 6, 0));
+			if (lua_type(L, 4) == LUA_TSTRING)
+			{
+				Anchor.RelativePoint = ParseAnchorPoint(lua_tostring(L, 4));
+				Anchor.OffsetX = static_cast<float>(luaL_optnumber(L, 5, 0));
+				Anchor.OffsetY = static_cast<float>(luaL_optnumber(L, 6, 0));
+			}
+			else
+			{
+				Anchor.RelativePoint = Anchor.Point;
+				Anchor.OffsetX = static_cast<float>(luaL_optnumber(L, 4, 0));
+				Anchor.OffsetY = static_cast<float>(luaL_optnumber(L, 5, 0));
+			}
 		}
 	}
 	else
@@ -1886,6 +1931,21 @@ static int LF_SetPoint(lua_State* L)
 	FWowFrameDef* Def = Ctx->FrameManager->GetMutableFrameDef(Handle);
 	if (Def)
 	{
+		// In WoW, SetPoint offsets are in the frame's own scaled coordinate space. For scaled
+		// WorldMap subframes (WorldMapDetailFrame/Button/AreaFrame/BlobFrame), convert into parent
+		// units so Mapster/Blizzard SizeUp(-726,-99 at 0.6913 -> -502,-68) aligns inside the frame.
+		if (Def->Name == TEXT("WorldMapDetailFrame") || Def->Name == TEXT("WorldMapButton")
+			|| Def->Name == TEXT("WorldMapFrameAreaFrame") || Def->Name == TEXT("WorldMapBlobFrame"))
+		{
+			lua_getfield(L, 1, "__scale");
+			const float FrameScale = lua_isnumber(L, -1) ? static_cast<float>(lua_tonumber(L, -1)) : 1.0f;
+			lua_pop(L, 1);
+			if (FrameScale > 0.05f && !FMath::IsNearlyEqual(FrameScale, 1.0f, 0.0001f))
+			{
+				Anchor.OffsetX *= FrameScale;
+				Anchor.OffsetY *= FrameScale;
+			}
+		}
 		bool bReplaced = false;
 		for (int32 i = 0; i < Def->Anchors.Num(); i++)
 		{
@@ -2984,6 +3044,35 @@ static int LF_TextureSetTexture(lua_State* L)
 static int LF_TextureSetTexCoord(lua_State* L)
 {
 	luaL_checktype(L, 1, LUA_TTABLE);
+	const int ArgCount = lua_gettop(L);
+
+	// 8-argument affine/rotated form: SetTexCoord(ULx, ULy, LLx, LLy, URx, URy, LRx, LRy)
+	// Used by SexyMap's rotating arcane rune minimap borders and compass indicators.
+	if (ArgCount >= 9 && lua_isnumber(L, 6) && lua_isnumber(L, 7) && lua_isnumber(L, 8) && lua_isnumber(L, 9))
+	{
+		const float ULx = static_cast<float>(luaL_checknumber(L, 2));
+		const float ULy = static_cast<float>(luaL_checknumber(L, 3));
+		const float URx = static_cast<float>(luaL_checknumber(L, 6));
+		const float URy = static_cast<float>(luaL_checknumber(L, 7));
+
+		// Angle of the top edge vector (UL -> UR) in UV space gives the texture rotation.
+		const float AngleDeg = FMath::RadiansToDegrees(FMath::Atan2(URy - ULy, URx - ULx));
+		lua_pushnumber(L, 0.0); lua_setfield(L, 1, "__texLeft");
+		lua_pushnumber(L, 1.0); lua_setfield(L, 1, "__texRight");
+		lua_pushnumber(L, 0.0); lua_setfield(L, 1, "__texTop");
+		lua_pushnumber(L, 1.0); lua_setfield(L, 1, "__texBottom");
+
+		if (UImage* Img = GetTextureImage(L, 1))
+		{
+			FSlateBrush Brush = Img->GetBrush();
+			Brush.SetUVRegion(FBox2D(FVector2D(0.0f, 0.0f), FVector2D(1.0f, 1.0f)));
+			Img->SetBrush(Brush);
+			Img->SetRenderTransformPivot(FVector2D(0.5f, 0.5f));
+			Img->SetRenderTransform(FWidgetTransform(FVector2D::ZeroVector, FVector2D(1.0f, 1.0f), FVector2D::ZeroVector, AngleDeg));
+		}
+		return 0;
+	}
+
 	float Left = static_cast<float>(luaL_checknumber(L, 2));
 	float Right = static_cast<float>(luaL_checknumber(L, 3));
 	float Top = static_cast<float>(luaL_checknumber(L, 4));
@@ -5627,17 +5716,62 @@ static int LF_StopMovingOrSizing(lua_State* L)
 // ── Fixed Frame API Methods ───────────────────────────────────────────────────────
 
 // frame:GetScale() — returns the frame's explicit scale (default 1.0)
-// For now, always return 1.0 since we don't track per-frame scale yet
 static int LF_GetScale(lua_State* L)
 {
+	if (lua_istable(L, 1))
+	{
+		lua_getfield(L, 1, "__scale");
+		if (lua_isnumber(L, -1))
+		{
+			return 1;
+		}
+		lua_pop(L, 1);
+	}
 	lua_pushnumber(L, 1.0);
 	return 1;
 }
 
-// frame:SetScale(scale) — stub, would need to affect widget render transform
+// frame:SetScale(scale) — stores per-frame scale and applies render transform + anchor offset
+// scaling for WorldMap frames (Mapster windowed scale + WorldMapDetailFrame QuestList/FullMap views).
 static int LF_SetScale(lua_State* L)
 {
-	// TODO: Apply render transform scale to the widget
+	if (!lua_istable(L, 1)) return 0;
+	const float Scale = FMath::Clamp(static_cast<float>(luaL_optnumber(L, 2, 1.0)), 0.05f, 10.0f);
+	lua_getfield(L, 1, "__scale");
+	const float OldScale = lua_isnumber(L, -1) ? static_cast<float>(lua_tonumber(L, -1)) : 1.0f;
+	lua_pop(L, 1);
+
+	lua_pushnumber(L, Scale);
+	lua_setfield(L, 1, "__scale");
+
+	FWowLuaContext* Ctx = WowLuaApi::GetContext(L);
+	const int64 Handle = GetOptionalFrameHandle(L, 1);
+	if (!Ctx || !Ctx->FrameManager || Handle < 0) return 0;
+	FWowFrameDef* Def = Ctx->FrameManager->GetMutableFrameDef(Handle);
+	UWidget* Widget = Ctx->FrameManager->GetWidgetForHandle(Handle);
+	if (!Def || !Widget) return 0;
+
+	if (Def->Name == TEXT("WorldMapFrame"))
+	{
+		Widget->SetRenderTransformPivot(FVector2D(0.5f, 0.5f));
+		Widget->SetRenderScale(FVector2D(Scale, Scale));
+	}
+	else if (Def->Name == TEXT("WorldMapDetailFrame") || Def->Name == TEXT("WorldMapButton")
+		|| Def->Name == TEXT("WorldMapFrameAreaFrame") || Def->Name == TEXT("WorldMapBlobFrame"))
+	{
+		Widget->SetRenderTransformPivot(FVector2D(0.0f, 0.0f));
+		Widget->SetRenderScale(FVector2D(Scale, Scale));
+		if (OldScale > 0.05f && !FMath::IsNearlyEqual(Scale, OldScale, 0.0001f) && Def->Anchors.Num() > 0)
+		{
+			const float Ratio = Scale / OldScale;
+			for (FWowAnchor& A : Def->Anchors)
+			{
+				A.OffsetX *= Ratio;
+				A.OffsetY *= Ratio;
+			}
+			Ctx->FrameManager->SetFrameAnchors(Handle, Def->Anchors);
+		}
+	}
 	return 0;
 }
 

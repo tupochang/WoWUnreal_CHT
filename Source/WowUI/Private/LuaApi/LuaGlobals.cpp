@@ -488,17 +488,75 @@ static int L_securecall(lua_State* L)
     return lua_gettop(L);
 }
 
-// hooksecurefunc — hook a secure function
+// Wrapper closure for hooksecurefunc: upvalue 1 = original function, upvalue 2 = post-hook function.
+static int L_HookSecureFuncWrapper(lua_State* L)
+{
+    const int ArgCount = lua_gettop(L);
+    // Call original function with all incoming arguments, preserving all return values.
+    lua_pushvalue(L, lua_upvalueindex(1));
+    for (int I = 1; I <= ArgCount; ++I)
+    {
+        lua_pushvalue(L, I);
+    }
+    lua_call(L, ArgCount, LUA_MULTRET);
+    const int RetCount = lua_gettop(L) - ArgCount;
+
+    // Invoke post-hook with the original arguments (pcall so a buggy addon hook cannot break the base call).
+    lua_pushvalue(L, lua_upvalueindex(2));
+    for (int I = 1; I <= ArgCount; ++I)
+    {
+        lua_pushvalue(L, I);
+    }
+    if (lua_pcall(L, ArgCount, 0, 0) != 0)
+    {
+        const char* Err = lua_tostring(L, -1);
+        UE_LOG(LogTemp, Warning, TEXT("hooksecurefunc post-hook error: %s"), Err ? UTF8_TO_TCHAR(Err) : TEXT("unknown"));
+        lua_pop(L, 1);
+    }
+    return RetCount;
+}
+
+// hooksecurefunc([table,] "funcName", hookFunc) — post-hook a global or table function
 static int L_hooksecurefunc(lua_State* L)
 {
-    // For now, just store the hook but don't actually implement secure call hooking
+    int TableIdx = 0;
+    const char* FuncName = nullptr;
+    int HookIdx = 0;
+
+    if (lua_istable(L, 1))
+    {
+        TableIdx = 1;
+        FuncName = luaL_checkstring(L, 2);
+        luaL_checktype(L, 3, LUA_TFUNCTION);
+        HookIdx = 3;
+    }
+    else
+    {
+        TableIdx = LUA_GLOBALSINDEX;
+        FuncName = luaL_checkstring(L, 1);
+        luaL_checktype(L, 2, LUA_TFUNCTION);
+        HookIdx = 2;
+    }
+
+    lua_getfield(L, TableIdx, FuncName);
+    if (!lua_isfunction(L, -1))
+    {
+        lua_pop(L, 1);
+        return 0;
+    }
+
+    lua_pushvalue(L, HookIdx);
+    lua_pushcclosure(L, L_HookSecureFuncWrapper, 2);
+    lua_setfield(L, TableIdx, FuncName);
     return 0;
 }
 
-// issecurevariable — check if a variable is secure
+// issecurevariable([table,] name) — check if a variable is tainted/secure.
+// Returning false for addon/runtime variables allows AceHook-3.0 hooks (e.g. QuestInfo hooking
+// Mapster:SizeUp, Quartz hooking castbar handlers) to install without "Attempt to hook secure function" errors.
 static int L_issecurevariable(lua_State* L)
 {
-    lua_pushboolean(L, 1); // Everything is secure for now
+    lua_pushboolean(L, 0);
     return 1;
 }
 

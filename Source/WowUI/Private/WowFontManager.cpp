@@ -103,6 +103,10 @@ TSharedPtr<const FCompositeFont> FWowFontManager::CreateCompositeFontWithCjkFall
 		// render crisp Chinese/Korean text without disturbing Latin typography.
 		FCompositeSubFont CjkSubFont;
 		CjkSubFont.Typeface.Fonts.Emplace(TypefaceName, CjkPath, EFontHinting::Default, EFontLoadingPolicy::LazyLoad);
+		// CJK glyphs (ZYKai_T / bLEI00D) fill ~92% of the em square vs ~68% for FRIZQT__ Latin caps,
+		// and zhCN/zhTW Fonts.xml already defines larger heights. Scale CJK sub-typeface to 0.82x so
+		// Chinese UI labels match the original 3.3.5a client's crisp text-to-frame proportions.
+		CjkSubFont.ScalingFactor = 0.82f;
 		CjkSubFont.CharacterRanges.Add(FInt32Range::Inclusive(0x2E80, 0x9FFF)); // CJK Radicals, Punctuation, Kana, Ideographs
 		CjkSubFont.CharacterRanges.Add(FInt32Range::Inclusive(0xAC00, 0xD7AF)); // Hangul Syllables
 		CjkSubFont.CharacterRanges.Add(FInt32Range::Inclusive(0xF900, 0xFAFF)); // CJK Compatibility Ideographs

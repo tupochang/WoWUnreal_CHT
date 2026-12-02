@@ -2022,10 +2022,11 @@ void FWowFrameManager::SetFrameSize(int64 Handle, float W, float H)
 			}
 		}
 		// r302 (Stefan 13.10, /bt4: "Reset Profile" and other AceGUI buttons were a small dark box):
-		// a Lua frame from a template is laid out at the template's size (UIPanelButtonTemplate2:
-		// 40x22) and resized afterwards; its stretched layer textures (Middle, Right: two anchors)
-		// follow the new size, like the client.
-		else if (Entry->Def.bCreatedByLua)
+		// a frame created from a template (e.g. UIPanelButtonTemplate2, CombuctorInventoryTemplate,
+		// MBBFrame, WorldMapFrame resized by Mapster) is laid out at its initial XML size and resized
+		// afterwards; its anchored layer textures and template children must follow the new size.
+		else if (Entry->Def.bCreatedByLua || Entry->Def.Name == TEXT("MBBFrame")
+			|| Entry->Def.Name == TEXT("WorldMapFrame") || Entry->Def.Name.EndsWith(TEXT("DropDown")))
 		{
 			if (UCanvasPanel* FrameCanvas = Cast<UCanvasPanel>(Entry->Widget.Get()))
 			{
@@ -2033,14 +2034,19 @@ void FWowFrameManager::SetFrameSize(int64 Handle, float W, float H)
 				for (const FWowLayer& Layer : Entry->Def.Layers)
 					for (const FWowTextureElement& Texture : Layer.Textures)
 					{
-						if (Texture.Name.IsEmpty() || (Texture.Anchors.Num() < 2 && !Texture.bSetAllPoints)) continue;
+						if (Texture.Name.IsEmpty()) continue;
+						const bool bHasNonTopLeftSingleAnchor = Texture.Anchors.Num() == 1 && Texture.Anchors[0].RelativeTo.IsEmpty()
+							&& (Texture.Anchors[0].RelativePoint != EWowAnchorPoint::TOPLEFT || Texture.Anchors[0].Point != EWowAnchorPoint::TOPLEFT);
+						const bool bReflowSingleAnchor = (Entry->Def.Name == TEXT("MBBFrame") || Entry->Def.Name == TEXT("WorldMapFrame")) && bHasNonTopLeftSingleAnchor;
+						if (Texture.Anchors.Num() < 2 && !Texture.bSetAllPoints && !bReflowSingleAnchor) continue;
 						TWeakObjectPtr<UImage>* ImagePtr = NamedTextureWidgets.Find(Texture.Name);
 						UImage* Image = ImagePtr && ImagePtr->IsValid() ? ImagePtr->Get() : nullptr;
 						if (!Image || !Cast<UCanvasPanelSlot>(Image->Slot)) continue;
 						ApplyElementAnchors(Image, FrameCanvas, Texture.Anchors, Texture.Width, Texture.Height,
 							Texture.bSetAllPoints, Entry->Def.Width, Entry->Def.Height, OwnerRect.X, OwnerRect.Y);
 						// r350: the next region anchored to this one (UIPanelButtonTemplate2's Middle between
-						// Left and Right) reads its new rect, not the one from the template size.
+						// Left and Right, or MBBFrameBGCenterMiddle between BGTopLeft and BGBottomRight)
+						// reads its new rect, not the one from the template size.
 						if (const UCanvasPanelSlot* LaidOut = Cast<UCanvasPanelSlot>(Image->Slot); LaidOut && UIScale > 0.f)
 						{
 							const FVector2D At = LaidOut->GetPosition() / UIScale;
@@ -2049,6 +2055,54 @@ void FWowFrameManager::SetFrameSize(int64 Handle, float W, float H)
 							NoteRegionOwnerAt(Texture.Name, Entry->Def.Name, OwnerRect.X, OwnerRect.Y);
 						}
 					}
+			}
+
+			// Re-anchor direct XML template children (and XML siblings anchored to a resized DropDown,
+			// e.g. WorldMapZoneDropDown anchored LEFT to WorldMapContinentDropDown RIGHT).
+			// Run up to 3 passes so sibling anchor chains resolve cleanly.
+			TArray<int64> DirectChildren;
+			const bool bIsDropDown = Entry->Def.Name.EndsWith(TEXT("DropDown"));
+			for (const TPair<int64, FFrameEntry>& Pair : Frames)
+			{
+				if (Pair.Value.Def.bCreatedByLua || !Pair.Value.Widget.IsValid()) continue;
+				if (Pair.Value.ParentHandle == Handle)
+				{
+					DirectChildren.Add(Pair.Key);
+				}
+				else if (bIsDropDown && !Entry->Def.Name.IsEmpty())
+				{
+					for (const FWowAnchor& Anc : Pair.Value.Def.Anchors)
+					{
+						if (Anc.RelativeTo == Entry->Def.Name)
+						{
+							DirectChildren.Add(Pair.Key);
+							break;
+						}
+					}
+				}
+			}
+			for (int32 Pass = 0; Pass < 3 && !DirectChildren.IsEmpty(); ++Pass)
+			{
+				bool bAnyChildMoved = false;
+				for (const int64 ChildHandle : DirectChildren)
+				{
+					FFrameEntry* Child = Frames.Find(ChildHandle);
+					if (!Child || !Child->Widget.IsValid() || Child->Def.Name.IsEmpty()) continue;
+					const FFrameRect* OldRect = FrameRects.Find(Child->Def.Name);
+					const bool bHadOld = OldRect != nullptr;
+					const FFrameRect OldVal = bHadOld ? *OldRect : FFrameRect();
+					FrameRects.Remove(Child->Def.Name);
+					ApplyAnchors(Child->Widget.Get(), Child->Def);
+					const FFrameRect* NewRect = FrameRects.Find(Child->Def.Name);
+					if (!bHadOld || !NewRect || !FMath::IsNearlyEqual(OldVal.X, NewRect->X, 0.05f)
+						|| !FMath::IsNearlyEqual(OldVal.Y, NewRect->Y, 0.05f)
+						|| !FMath::IsNearlyEqual(OldVal.W, NewRect->W, 0.05f)
+						|| !FMath::IsNearlyEqual(OldVal.H, NewRect->H, 0.05f))
+					{
+						bAnyChildMoved = true;
+					}
+				}
+				if (!bAnyChildMoved) break;
 			}
 		}
 	}
@@ -2167,6 +2221,41 @@ void FWowFrameManager::SetFrameAnchors(int64 Handle, const TArray<FWowAnchor>& N
 	{
 		ApplyAnchors(Entry->Widget.Get(), Entry->Def);
 		QueueDependentLayout(Handle); // r228
+		if (Entry->Def.Name == TEXT("WorldMapFrame"))
+		{
+			// When Mapster/LibWindow moves WorldMapFrame from fullscreen (0,0) to centered
+			// (170.67,0), reflow direct XML children (PositioningGuide, dropdowns, CloseButton,
+			// SizeDownButton, DetailFrame) so their slot positions match the new parent origin.
+			TArray<int64> MapChildren;
+			for (const TPair<int64, FFrameEntry>& Pair : Frames)
+			{
+				if (Pair.Value.ParentHandle == Handle && Pair.Value.Widget.IsValid())
+				{
+					MapChildren.Add(Pair.Key);
+				}
+			}
+			for (int32 Pass = 0; Pass < 3 && !MapChildren.IsEmpty(); ++Pass)
+			{
+				bool bMoved = false;
+				for (const int64 ChildHandle : MapChildren)
+				{
+					FFrameEntry* Child = Frames.Find(ChildHandle);
+					if (!Child || !Child->Widget.IsValid() || Child->Def.Name.IsEmpty()) continue;
+					const FFrameRect* OldRect = FrameRects.Find(Child->Def.Name);
+					const bool bHadOld = OldRect != nullptr;
+					const FFrameRect OldVal = bHadOld ? *OldRect : FFrameRect();
+					FrameRects.Remove(Child->Def.Name);
+					ApplyAnchors(Child->Widget.Get(), Child->Def);
+					const FFrameRect* NewRect = FrameRects.Find(Child->Def.Name);
+					if (!bHadOld || !NewRect || !FMath::IsNearlyEqual(OldVal.X, NewRect->X, 0.05f)
+						|| !FMath::IsNearlyEqual(OldVal.Y, NewRect->Y, 0.05f))
+					{
+						bMoved = true;
+					}
+				}
+				if (!bMoved) break;
+			}
+		}
 		if (bWasUnplaced != IsUnplacedFrame(Entry->Def))
 			Entry->Widget->SetVisibility(!bWasUnplaced || !IsFrameEffectivelyShown(Handle)
 				? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
@@ -3768,6 +3857,7 @@ void FWowFrameManager::ApplyAnchors(UWidget* Widget, const FWowFrameDef& Def)
 		// explicit size; only a frame with no size at all borrows its parent's.
 		if (FrameWidth > 0.f || FrameHeight > 0.f)
 		{
+			Slot->SetAutoSize(false);
 			Slot->SetPosition(FVector2D(PosX * UIScale, PosY * UIScale));
 			Slot->SetSize(FVector2D(FrameWidth * UIScale, FrameHeight * UIScale));
 			FrameRects.Add(Def.Name, FFrameRect(AbsX, AbsY, FrameWidth, FrameHeight));
@@ -3775,6 +3865,7 @@ void FWowFrameManager::ApplyAnchors(UWidget* Widget, const FWowFrameDef& Def)
 		else if (CanvasOwnerRect.W > 0.f && CanvasOwnerRect.H > 0.f && !UsesOriginalSizing(Def))
 		{
 			// No explicit size but parent has size - use parent size to avoid 100x30 default
+			Slot->SetAutoSize(false);
 			Slot->SetPosition(FVector2D(0.0f, 0.0f));
 			Slot->SetSize(FVector2D(CanvasOwnerRect.W * UIScale, CanvasOwnerRect.H * UIScale));
 			// The slot sits at the parent's origin, so the absolute rect does too
@@ -3917,6 +4008,7 @@ void FWowFrameManager::ApplyAnchors(UWidget* Widget, const FWowFrameDef& Def)
 
 		Slot->SetAnchors(FAnchors(0.0f, 0.0f));
 		Slot->SetAlignment(FVector2D(0.0f, 0.0f));
+		Slot->SetAutoSize(false);
 		FVector2D FinalPosition(RelX * UIScale, RelY * UIScale);
 		Slot->SetPosition(FinalPosition);
 		Slot->SetSize(FVector2D(StretchWidth * UIScale, StretchHeight * UIScale));
@@ -3937,6 +4029,10 @@ void FWowFrameManager::ApplyAnchors(UWidget* Widget, const FWowFrameDef& Def)
 		// bar 683 units off the right edge of the screen.
 		if (FrameWidth > 0.f || FrameHeight > 0.f)
 		{
+			// Clear AutoSize in case this frame was first created at 0x0 with no anchors (e.g.
+			// CombuctorInventoryTemplate): otherwise UMG ignores SetSize and shrinks the canvas
+			// to its children's desired size, pulling TOPRIGHT/BOTTOMLEFT border textures inward.
+			Slot->SetAutoSize(false);
 			Slot->SetSize(FVector2D(FrameWidth * UIScale, FrameHeight * UIScale));
 			// Store ABSOLUTE rect for other frames to anchor to
 			FrameRects.Add(Def.Name, FFrameRect(AbsX, AbsY, FrameWidth, FrameHeight));
@@ -3945,12 +4041,14 @@ void FWowFrameManager::ApplyAnchors(UWidget* Widget, const FWowFrameDef& Def)
 		{
 			// Original rule: one anchor and no size is a 0x0 frame (AceGUI panes, LibWindow bars).
 			// Borrowing the parent's size made panes cover the screen and bars save off-screen.
+			Slot->SetAutoSize(false);
 			Slot->SetSize(FVector2D::ZeroVector);
 			FrameRects.Add(Def.Name, FFrameRect(AbsX, AbsY, 0.f, 0.f));
 		}
 		else if (CanvasOwnerRect.W > 0.f && CanvasOwnerRect.H > 0.f)
 		{
 			// No explicit size but parent has size - use parent size to avoid 100x30 default
+			Slot->SetAutoSize(false);
 			Slot->SetSize(FVector2D(CanvasOwnerRect.W * UIScale, CanvasOwnerRect.H * UIScale));
 			// Store ABSOLUTE rect for other frames to anchor to
 			FrameRects.Add(Def.Name, FFrameRect(AbsX, AbsY, CanvasOwnerRect.W, CanvasOwnerRect.H));
@@ -4105,27 +4203,34 @@ void FWowFrameManager::ApplyElementAnchors(UWidget* Widget, UCanvasPanel* Parent
 			Justify = static_cast<ETextJustify::Type>(*JustifyProp->ContainerPtrToValuePtr<uint8>(SizedText));
 		const float J = Justify == ETextJustify::Left ? 0.0f : Justify == ETextJustify::Right ? 1.0f : 0.5f;
 		const float ShiftX = (J - float(Frac.X)) * Width;
+		// Single-line fixed-height centered rows (e.g. ReputationBar1..15FactionName): nudge up 3.5
+		// WoW units to offset FRIZQT__'s top ascender padding so CJK glyphs sit visually centered
+		// level with the standing label in the status bar.
+		const float VisualCenterNudgeY = (Height > 0.f && Height <= 16.f && FMath::IsNearlyEqual(Frac.Y, 0.5f)) ? -3.5f : 0.0f;
 		if (Anchor.RelativeTo.IsEmpty())
 		{
 			const FVector2D ParentFrac = GetAnchorPointOffset(Anchor.RelativePoint, 1.0f, 1.0f);
 			Slot->SetAnchors(FAnchors(ParentFrac.X, ParentFrac.Y));
-			Slot->SetPosition(FVector2D(Anchor.OffsetX + ShiftX, -Anchor.OffsetY) * UIScale);
+			Slot->SetPosition(FVector2D(Anchor.OffsetX + ShiftX, -Anchor.OffsetY + VisualCenterNudgeY) * UIScale);
 		}
 		else
 		{
 			Slot->SetAnchors(FAnchors(0.0f, 0.0f));
-			Slot->SetPosition(FVector2D(ParentAnchorPos.X + Anchor.OffsetX + ShiftX, ParentAnchorPos.Y - Anchor.OffsetY) * UIScale);
+			Slot->SetPosition(FVector2D(ParentAnchorPos.X + Anchor.OffsetX + ShiftX, ParentAnchorPos.Y - Anchor.OffsetY + VisualCenterNudgeY) * UIScale);
 		}
 		Slot->SetAlignment(FVector2D(J, Frac.Y));
 		Slot->SetAutoSize(true);
 		return;
 	}
 
-	// Single parent-relative anchor with explicit size: use native Slate canvas anchors so
-	// resizable XML frames created at 0x0 (e.g. CombuctorInventoryTemplate's 17 corner/edge
-	// textures anchored TOPRIGHT/BOTTOMLEFT/BOTTOMRIGHT) automatically follow SetWidth/SetHeight
+	// Single parent-relative anchor with explicit size on an initially 0x0 resizable template
+	// (e.g. CombuctorInventoryTemplate's 17 corner/edge textures anchored TOPRIGHT/BOTTOMLEFT/
+	// BOTTOMRIGHT): use native Slate canvas anchors so they automatically follow SetWidth/SetHeight
 	// and expand in the anchored direction when Lua resizes individual edge textures.
-	if (Anchors.Num() == 1 && Anchor.RelativeTo.IsEmpty() && Width > 0.f && Height > 0.f)
+	// Restrict to ParentW <= 0 || ParentH <= 0 so fixed-size frames (e.g. TargetFramePortrait,
+	// TargetFrameNameBackground) keep top-left Anchors(0,0) expected by native layout helpers.
+	if (Anchors.Num() == 1 && Anchor.RelativeTo.IsEmpty() && Width > 0.f && Height > 0.f
+		&& (ParentW <= 0.f || ParentH <= 0.f))
 	{
 		const FVector2D ParentFrac = GetAnchorPointOffset(Anchor.RelativePoint, 1.0f, 1.0f);
 		const FVector2D ElemFrac = GetAnchorPointOffset(Anchor.Point, 1.0f, 1.0f);
@@ -4147,12 +4252,24 @@ void FWowFrameManager::ApplyElementAnchors(UWidget* Widget, UCanvasPanel* Parent
 
 	// Apply positioning
 	Slot->SetAnchors(FAnchors(0.0f, 0.0f));
-	Slot->SetAlignment(FVector2D(0.0f, 0.0f));
+	if (Cast<UTextBlock>(Widget) && Anchors.Num() == 1 && (Width <= 0.f || Height <= 0.f))
+	{
+		// Auto-sized single-anchor XML FontStrings (e.g. SkillRankFrame1SkillName/SkillRank
+		// anchored LEFT on a 15px bar) have ElementAnchorOffset == 0 on unsized axes; align by
+		// their anchor point fraction so Slate centers them vertically using their true glyph height.
+		const FVector2D ElemFrac = GetAnchorPointOffset(Anchor.Point, 1.0f, 1.0f);
+		Slot->SetAlignment(FVector2D(Width <= 0.f ? ElemFrac.X : 0.0f, Height <= 0.f ? ElemFrac.Y : 0.0f));
+	}
+	else
+	{
+		Slot->SetAlignment(FVector2D(0.0f, 0.0f));
+	}
 	Slot->SetPosition(FVector2D(FinalX * UIScale, FinalY * UIScale));
 
 	if (Width > 0.f && Height > 0.f)
 	{
 		FVector2D NewSize(Width * UIScale, Height * UIScale);
+		Slot->SetAutoSize(false);
 		Slot->SetSize(NewSize);
 		UE_LOG(LogWowFrame, Verbose, TEXT("    ApplyAnchors: pos=(%.0f,%.0f) size=(%.0f,%.0f) [from Width=%.0f Height=%.0f scale=%.3f]"),
 			FinalX * UIScale, FinalY * UIScale, NewSize.X, NewSize.Y, Width, Height, UIScale);
@@ -4167,6 +4284,7 @@ void FWowFrameManager::ApplyElementAnchors(UWidget* Widget, UCanvasPanel* Parent
 			FSlateBrush Brush = ImgCheck->GetBrush();
 			if (Brush.ImageSize.X > 0.f && Brush.ImageSize.Y > 0.f)
 			{
+				Slot->SetAutoSize(false);
 				Slot->SetSize(FVector2D(Brush.ImageSize.X * UIScale, Brush.ImageSize.Y * UIScale));
 			}
 			else
@@ -4180,31 +4298,40 @@ void FWowFrameManager::ApplyElementAnchors(UWidget* Widget, UCanvasPanel* Parent
 		}
 	}
 
-	// Handle two-anchor stretching for layer elements
+	// Handle multi-anchor stretching for layer elements (2, 3, or 4 anchors, e.g. MBBFrameBGCenterMiddle
+	// with TOPLEFT + TOPRIGHT + BOTTOMLEFT + BOTTOMRIGHT). Evaluate every anchor so 4-corner textures
+	// stretch both horizontally and vertically instead of only along the first two points.
 	if (Anchors.Num() >= 2)
 	{
-		const FWowAnchor& Anchor2 = Anchors[1];
-
-		// Calculate second anchor positions
-		FVector2D Parent2AnchorPos = ResolveReferenceAnchor(Anchor2);
-		FVector2D Element2AnchorOffset = GetAnchorPointOffset(Anchor2.Point, Width, Height);
-
-		float Final2X = Parent2AnchorPos.X + Anchor2.OffsetX - Element2AnchorOffset.X;
-		float Final2Y = Parent2AnchorPos.Y - Anchor2.OffsetY - Element2AnchorOffset.Y;
-
-		// Element stretches between the two positions
-		float StretchWidth = Final2X - FinalX + Element2AnchorOffset.X - ElementAnchorOffset.X;
-		float StretchHeight = Final2Y - FinalY + Element2AnchorOffset.Y - ElementAnchorOffset.Y;
-		// r228: same-edge points stretch one axis only (see ApplyAnchors).
+		TOptional<float> Lo[2], Hi[2], Mid[2];
+		for (const FWowAnchor& Each : Anchors)
 		{
-			const FVector2D Frac1 = GetAnchorPointOffset(Anchor.Point, 1.0f, 1.0f);
-			const FVector2D Frac2 = GetAnchorPointOffset(Anchor2.Point, 1.0f, 1.0f);
-			if (FMath::IsNearlyEqual(Frac1.X, Frac2.X) && Width > 0.f) StretchWidth = Width;
-			if (FMath::IsNearlyEqual(Frac1.Y, Frac2.Y) && Height > 0.f) StretchHeight = Height;
+			const FVector2D RefPos = ResolveReferenceAnchor(Each) + FVector2D(Each.OffsetX, -Each.OffsetY);
+			const FVector2D Frac = GetAnchorPointOffset(Each.Point, 1.0f, 1.0f);
+			for (int32 Axis = 0; Axis < 2; ++Axis)
+			{
+				const float Fr = static_cast<float>(Axis == 0 ? Frac.X : Frac.Y);
+				const float Val = static_cast<float>(Axis == 0 ? RefPos.X : RefPos.Y);
+				(Fr < 0.25f ? Lo[Axis] : (Fr > 0.75f ? Hi[Axis] : Mid[Axis])) = Val;
+			}
+		}
+		float Pos[2] = { FinalX, FinalY };
+		float Sz[2] = { Width, Height };
+		for (int32 Axis = 0; Axis < 2; ++Axis)
+		{
+			const float Own = Axis == 0 ? Width : Height;
+			if (Lo[Axis] && Hi[Axis]) { Pos[Axis] = *Lo[Axis]; Sz[Axis] = FMath::Max(0.f, *Hi[Axis] - *Lo[Axis]); }
+			else if (Lo[Axis] && Mid[Axis] && Own <= 0.f) { Pos[Axis] = *Lo[Axis]; Sz[Axis] = FMath::Max(0.f, 2.f * (*Mid[Axis] - *Lo[Axis])); }
+			else if (Hi[Axis] && Mid[Axis] && Own <= 0.f) { Sz[Axis] = FMath::Max(0.f, 2.f * (*Hi[Axis] - *Mid[Axis])); Pos[Axis] = *Hi[Axis] - Sz[Axis]; }
+			else if (Lo[Axis]) { Pos[Axis] = *Lo[Axis]; Sz[Axis] = Own; }
+			else if (Hi[Axis]) { Sz[Axis] = Own; Pos[Axis] = *Hi[Axis] - Own; }
+			else if (Mid[Axis]) { Sz[Axis] = Own; Pos[Axis] = *Mid[Axis] - Own * 0.5f; }
 		}
 
-		Slot->SetPosition(FVector2D(FinalX * UIScale, FinalY * UIScale));
-		Slot->SetSize(FVector2D(StretchWidth * UIScale, StretchHeight * UIScale));
+		Slot->SetAutoSize(false);
+		Slot->SetAlignment(FVector2D::ZeroVector);
+		Slot->SetPosition(FVector2D(Pos[0] * UIScale, Pos[1] * UIScale));
+		Slot->SetSize(FVector2D(Sz[0] * UIScale, Sz[1] * UIScale));
 	}
 }
 
@@ -5000,10 +5127,28 @@ UWidget* FWowFrameManager::CreateWidgetForFrame(const FWowFrameDef& Def, int64 H
 				// the height at the text's own height. (Captions placed by code later keep their place.)
 				if (UCanvasPanelSlot* CaptionSlot = Cast<UCanvasPanelSlot>(ButtonText->Slot))
 				{
-					CaptionSlot->SetAnchors(FAnchors(0.f, .5f, 1.f, .5f));
-					CaptionSlot->SetAlignment(FVector2D(0.f, .5f));
-					CaptionSlot->SetOffsets(FMargin(0.f));
-					CaptionSlot->SetAutoSize(true);
+					// Expand/collapse header buttons (e.g. SkillTypeLabel1..12, QuestLogTitle1..N)
+					// have a small left-anchored +/- NormalTexture (16x16 at LEFT 3,0) on a wide
+					// button and expect their label left-aligned immediately to the right of the icon.
+					const bool bHasLeftIcon = Def.NormalTextureW > 0.f && Def.NormalTextureH > 0.f
+						&& Def.Width > 0.f && Def.NormalTextureW < Def.Width - 0.5f
+						&& (Def.NormalTexturePoint == EWowAnchorPoint::LEFT || Def.NormalTexturePoint == EWowAnchorPoint::TOPLEFT);
+					if (bHasLeftIcon)
+					{
+						ButtonText->SetJustification(ETextJustify::Left);
+						const float LeftPad = FMath::Max(0.f, Def.NormalTextureOffset.X + Def.NormalTextureW + 4.f) * UIScale;
+						CaptionSlot->SetAnchors(FAnchors(0.f, .5f, 1.f, .5f));
+						CaptionSlot->SetAlignment(FVector2D(0.f, .5f));
+						CaptionSlot->SetOffsets(FMargin(LeftPad, 0.f, 0.f, 0.f));
+						CaptionSlot->SetAutoSize(true);
+					}
+					else
+					{
+						CaptionSlot->SetAnchors(FAnchors(0.f, .5f, 1.f, .5f));
+						CaptionSlot->SetAlignment(FVector2D(0.f, .5f));
+						CaptionSlot->SetOffsets(FMargin(0.f));
+						CaptionSlot->SetAutoSize(true);
+					}
 				}
 				PrimaryTextWidgets.Add(Handle, ButtonText);
 
@@ -5050,6 +5195,17 @@ UWidget* FWowFrameManager::CreateWidgetForFrame(const FWowFrameDef& Def, int64 H
 			{
 				FSlateFontInfo InputFont = BoxStyle.TextStyle.Font;
 				InputFont.Size = FMath::RoundToInt(10.0f * UIScale);
+				BoxStyle.SetFont(InputFont);
+			}
+			else
+			{
+				// Non-chat EditBoxes (e.g. CombuctorSearch, ModManagementFrameSearchFrameEditBox)
+				// otherwise inherit Unreal's oversized default font and overflow their 20px input strip.
+				const int32 EditFontPt = FMath::Max(7, FMath::RoundToInt(11.0f * UIScale * 0.75f));
+				FSlateFontInfo InputFont = (FontManager && FontManager->IsInitialized())
+					? FontManager->GetFont(TEXT("ChatFontNormal"), EditFontPt)
+					: BoxStyle.TextStyle.Font;
+				InputFont.Size = EditFontPt;
 				BoxStyle.SetFont(InputFont);
 			}
 			EditBox->SetWidgetStyle(BoxStyle);
@@ -9931,6 +10087,8 @@ void FWowFrameManager::SyncChildVisibility()
 			{
 				if (UCanvasPanelSlot* Slot = Cast<UCanvasPanelSlot>(Texture->Slot))
 				{
+					Slot->SetAnchors(FAnchors(0.0f, 0.0f));
+					Slot->SetAlignment(FVector2D::ZeroVector);
 					Slot->SetAutoSize(false);
 					Slot->SetPosition(Position * UIScale);
 					Slot->SetSize(Size * UIScale);
@@ -10115,6 +10273,8 @@ void FWowFrameManager::SyncChildVisibility()
 	{
 		if (UCanvasPanelSlot* NameSlot = Cast<UCanvasPanelSlot>(PlayerNameLabel->Slot))
 		{
+			NameSlot->SetAnchors(FAnchors(0.0f, 0.0f));
+			NameSlot->SetAlignment(FVector2D::ZeroVector);
 			NameSlot->SetAutoSize(false);
 			NameSlot->SetPosition(FVector2D(106.0f * UIScale, 28.0f * UIScale));
 			NameSlot->SetSize(FVector2D(119.0f * UIScale, 14.0f * UIScale));
@@ -10151,9 +10311,10 @@ void FWowFrameManager::SyncChildVisibility()
 	{
 		if (UCanvasPanelSlot* ZoneSlot = Cast<UCanvasPanelSlot>(ZoneLabel->Slot))
 		{
+			ZoneSlot->SetAnchors(FAnchors(0.0f, 0.0f, 1.0f, 1.0f));
+			ZoneSlot->SetAlignment(FVector2D::ZeroVector);
 			ZoneSlot->SetAutoSize(false);
-			ZoneSlot->SetPosition(FVector2D::ZeroVector);
-			ZoneSlot->SetSize(FVector2D(150.0f * UIScale, 12.0f * UIScale));
+			ZoneSlot->SetOffsets(FMargin(0.0f));
 			FSlateFontInfo ZoneFont = ZoneLabel->GetFont();
 			ZoneFont.Size = FMath::RoundToInt(7.0f * UIScale);
 			ZoneLabel->SetFont(ZoneFont);
@@ -10192,11 +10353,24 @@ void FWowFrameManager::SyncChildVisibility()
 
 		if (UCanvasPanelSlot* BackgroundSlot = Background ? Cast<UCanvasPanelSlot>(Background->Slot) : nullptr)
 		{
+			if (LabelName == TEXT("MinimapZoneText"))
+			{
+				// Stretch to MinimapZoneTextButton so SexyMap / minimap addons resizing the
+				// button (e.g. 60x24) never leave a stray 150px dark strip sticking out.
+				BackgroundSlot->SetAutoSize(false);
+				BackgroundSlot->SetAnchors(FAnchors(0.0f, 0.0f, 1.0f, 1.0f));
+				BackgroundSlot->SetAlignment(FVector2D::ZeroVector);
+				BackgroundSlot->SetOffsets(FMargin(0.0f));
+				BackgroundSlot->SetZOrder(LabelSlot->GetZOrder() - 1);
+				return;
+			}
 			const float PadX = 2.0f * UIScale;
 			const bool bPlayerName = LabelName == TEXT("PlayerName");
 			const float TopPad = bPlayerName ? 3.0f * UIScale : 0.0f;
 			const float BottomPad = 0.0f; // ends where the health bar starts, like TargetFrameNameBackground
 			BackgroundSlot->SetAutoSize(false);
+			BackgroundSlot->SetAnchors(FAnchors(0.0f, 0.0f));
+			BackgroundSlot->SetAlignment(FVector2D::ZeroVector);
 			BackgroundSlot->SetPosition(LabelSlot->GetPosition() - FVector2D(PadX, TopPad));
 			BackgroundSlot->SetSize(LabelSlot->GetSize() + FVector2D(PadX * 2.0f, TopPad + BottomPad));
 			BackgroundSlot->SetZOrder(LabelSlot->GetZOrder() - 1);
@@ -15512,6 +15686,30 @@ void FWowFrameManager::ApplyElementScales()
     };
 
     // Unit frames grow from the top-left corner of the screen.
+    // When BigFoot's extended player info box (PorEnhanceFrame or TUF_PlayerInfoPane at x~221..312
+    // on PlayerFrame) is visible and TargetFrame has not been manually moved, keep TargetFrame clear.
+    if (!FWowFrameLayout::Positions().Contains(TEXT("TargetFrame")))
+    {
+        const int64 TargetHandle = FindFrame(TEXT("TargetFrame"));
+        if (TargetHandle >= 0 && !UserPlacedFrameHandles.Contains(TargetHandle))
+        {
+            const int64 PorEnhanceHandle = FindFrame(TEXT("PorEnhanceFrame"));
+            const int64 TufPlayerPaneHandle = FindFrame(TEXT("TUF_PlayerInfoPane"));
+            const bool bExtendedPlayerBoxVisible =
+                (PorEnhanceHandle >= 0 && IsFrameEffectivelyShown(PorEnhanceHandle))
+                || (TufPlayerPaneHandle >= 0 && IsFrameEffectivelyShown(TufPlayerPaneHandle));
+            const float DesiredTargetX = (bExtendedPlayerBoxVisible ? 330.0f : 250.0f) * UIScale * UnitFrameBaseScale;
+            UWidget* TargetWidget = nullptr;
+            if (UCanvasPanelSlot* TargetSlot = RootSlotOf(TEXT("TargetFrame"), TargetWidget))
+            {
+                const FVector2D CurPos = TargetSlot->GetPosition();
+                if (!FMath::IsNearlyEqual(CurPos.X, DesiredTargetX, 0.5f))
+                {
+                    TargetSlot->SetPosition(FVector2D(DesiredTargetX, CurPos.Y));
+                }
+            }
+        }
+    }
     const float UnitScale = FWowClientPreferences::GetUnitFrameScale() * Preview;
     for (const TCHAR* Name : {TEXT("PlayerFrame"), TEXT("TargetFrame"), TEXT("FocusFrame")})
         Place(Name, UnitFrameBaseScale * UnitScale, UnitScale, FVector2D::ZeroVector, FVector2D::ZeroVector);
