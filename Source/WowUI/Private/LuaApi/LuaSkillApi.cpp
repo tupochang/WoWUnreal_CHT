@@ -52,6 +52,7 @@ namespace WowSkillApiImpl
 
     struct FSkillLine { uint32 Category = 0; FString Name, Description; };
     TMap<uint32, FSkillLine> GLines;
+    TMap<uint32, FString> GCategoryNames;
     bool bGLoaded = false;
 
     struct FRow { bool bHeader = false; uint32 Category = 0; uint32 SkillId = 0; uint32 Rank = 0, Max = 0; int32 Temp = 0, Perm = 0; };
@@ -96,6 +97,17 @@ namespace WowSkillApiImpl
             GLines.Add(Parser.GetUInt(R, 0), MoveTemp(Line));
         }
         UE_LOG(LogWowSkillApi, Log, TEXT("SkillLine.dbc: %d skill lines"), GLines.Num());
+        TArray<uint8> CatBytes;
+        FDbcParser CatParser;
+        if (Mpq->ReadFile(TEXT("DBFilesClient\\SkillLineCategory.dbc"), CatBytes) && CatParser.Parse(CatBytes) && CatParser.GetFieldCount() >= 18)
+        {
+            GCategoryNames.Reset();
+            for (uint32 R = 0; R < CatParser.GetRecordCount(); ++R)
+            {
+                const FString Name = CatParser.GetLocalizedString(R, 1);
+                if (!Name.IsEmpty()) GCategoryNames.Add(CatParser.GetUInt(R, 0), Name);
+            }
+        }
     }
 
     const FSkillLine* LineOf(uint32 Id) { return GLines.Find(Id); }
@@ -173,7 +185,9 @@ namespace WowSkillApiImpl
         }
         if (Row->bHeader)
         {
-            lua_pushstring(L, CategoryName(Row->Category));
+            const FString* LocalizedCat = GCategoryNames.Find(Row->Category);
+            if (LocalizedCat && !LocalizedCat->IsEmpty()) PushString(L, *LocalizedCat);
+            else lua_pushstring(L, CategoryName(Row->Category));
             lua_pushinteger(L, 1);
             if (GCollapsed.Contains(Row->Category)) lua_pushnil(L); else lua_pushinteger(L, 1);
             for (int32 I = 0; I < 4; ++I) lua_pushinteger(L, 0);

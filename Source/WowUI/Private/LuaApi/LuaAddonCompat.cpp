@@ -255,9 +255,9 @@ do
         -- the map M opens): its OnClick is ToggleFrame(WorldMapFrame); it goes through ToggleWorldMap
         -- (the TOGGLEWORLDMAP binding), like the key.
         local mapButton = MiniMapWorldMapButton
-        if mapButton and not mapButton.__wowMapRouted and mapButton.SetScript and ToggleWorldMap then
+        if mapButton and not mapButton.__wowMapRouted and mapButton.SetScript and (__WowToggleWorldMap or ToggleWorldMap) then
             mapButton.__wowMapRouted = true
-            mapButton:SetScript("OnClick", function() ToggleWorldMap() end)
+            mapButton:SetScript("OnClick", function() (__WowToggleWorldMap or ToggleWorldMap)() end)
         end
         if not __WowLog then return end
         -- r361 (Stefan 15.10: /bt4 still froze): these automatic frame-tree dumps were most of

@@ -1,4 +1,5 @@
 #include "SWowAddonList.h"
+#include "WowLocalizedStrings.h"
 #include "WowUiSurfaces.h"
 #include "WowUIManager.h"
 #include "WowWindowStyle.h"
@@ -80,12 +81,36 @@ namespace
 	{
 		FWowAddonRuntimeStatus S;
 		if (!FWowAddonErrorLog::Get(Entry.Name, S))
-			return Entry.bLoadOnDemand ? TEXT("Not loaded yet (load on demand)") : TEXT("Not loaded this session");
+			return Entry.bLoadOnDemand
+				? FWowLocalizedStrings::CustomUi(TEXT("Not loaded yet (load on demand)"), TEXT("尚未加载（按需加载）"), TEXT("尚未載入（按需載入）"))
+				: FWowLocalizedStrings::CustomUi(TEXT("Not loaded this session"), TEXT("本次未加载"), TEXT("本次未載入"));
 		if (S.ErrorCount > 0)
-			return FString::Printf(TEXT("%s, %d error%s: %s"), S.bLoaded ? TEXT("Loaded") : TEXT("Failed"), S.ErrorCount,
-				S.ErrorCount == 1 ? TEXT("") : TEXT("s"), S.Errors.Num() ? *S.Errors[0] : TEXT(""));
-		if (S.bLoaded) return TEXT("Loaded, no errors");
-		return S.NotLoadedReason.IsEmpty() ? TEXT("Not loaded") : TEXT("Not loaded: ") + S.NotLoadedReason;
+		{
+			const FString State = S.bLoaded
+				? FWowLocalizedStrings::CustomUi(TEXT("Loaded"), TEXT("已加载"), TEXT("已載入"))
+				: FWowLocalizedStrings::CustomUi(TEXT("Failed"), TEXT("加载失败"), TEXT("載入失敗"));
+			return FString::Printf(TEXT("%s, %d %s: %s"), *State, S.ErrorCount,
+				*FWowLocalizedStrings::CustomUi(S.ErrorCount == 1 ? TEXT("error") : TEXT("errors"), TEXT("个错误"), TEXT("個錯誤")),
+				S.Errors.Num() ? *S.Errors[0] : TEXT(""));
+		}
+		if (S.bLoaded) return FWowLocalizedStrings::CustomUi(TEXT("Loaded, no errors"), TEXT("已加载，无错误"), TEXT("已載入，無錯誤"));
+		return S.NotLoadedReason.IsEmpty()
+			? FWowLocalizedStrings::CustomUi(TEXT("Not loaded"), TEXT("未加载"), TEXT("未載入"))
+			: FWowLocalizedStrings::CustomUi(TEXT("Not loaded: "), TEXT("未加载: "), TEXT("未載入: ")) + S.NotLoadedReason;
+	}
+	bool HasDependencyIssue(const FWowAddonListEntry& Entry, const TMap<FString, bool>& Pending)
+	{
+		for (const FString& Dep : Entry.RequiredDeps)
+		{
+			if (Dep.StartsWith(TEXT("Blizzard_"), ESearchCase::IgnoreCase)) continue;
+			const bool* DepState = nullptr;
+			for (const auto& Pair : Pending)
+			{
+				if (Pair.Key.Equals(Dep, ESearchCase::IgnoreCase)) { DepState = &Pair.Value; break; }
+			}
+			if (!DepState || !*DepState) return true;
+		}
+		return false;
 	}
 	FLinearColor RuntimeColor(const FWowAddonListEntry& Entry)
 	{
@@ -125,8 +150,8 @@ void SWowAddonList::Construct(const FArguments& InArgs)
 	}
 
 	const FString Hint = bInGame
-		? TEXT("Changes take effect after Reload UI.")
-		: TEXT("Changes take effect when you enter the world.");
+		? FWowLocalizedStrings::CustomUi(TEXT("Changes take effect after Reload UI."), TEXT("更改将在重新加载界面后生效。"), TEXT("更改將在重新載入介面後生效。"))
+		: FWowLocalizedStrings::CustomUi(TEXT("Changes take effect when you enter the world."), TEXT("更改将在进入游戏世界时生效。"), TEXT("更改將在進入遊戲世界時生效。"));
 
 	ChildSlot
 	[
@@ -152,7 +177,8 @@ void SWowAddonList::Construct(const FArguments& InArgs)
 					+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
 					[
 						SNew(STextBlock)
-						.Text(FText::FromString(TEXT("AddOns")))
+						.Text(FText::FromString(FWowLocalizedStrings::Get().Glue(TEXT("ADDONS"),
+							*FWowLocalizedStrings::CustomUi(TEXT("AddOns"), TEXT("插件"), TEXT("插件")))))
 						.Font(FWowWindowStyle::TitleFont(20))
 						.ColorAndOpacity(Gold)
 						.ShadowOffset(FVector2D(1.f, 1.f))
@@ -161,7 +187,7 @@ void SWowAddonList::Construct(const FArguments& InArgs)
 					[
 						SNew(STextBlock)
 						.Text(FText::FromString(Hint))
-						.Font(FCoreStyle::GetDefaultFontStyle("Regular", 10))
+						.Font(FWowWindowStyle::TitleFont(10))
 						.ColorAndOpacity(FLinearColor(0.8f, 0.8f, 0.8f))
 					]
 					+ SVerticalBox::Slot().AutoHeight().Padding(4.f, 0.f, 4.f, 2.f)
@@ -169,13 +195,13 @@ void SWowAddonList::Construct(const FArguments& InArgs)
 						SNew(SHorizontalBox)
 						+ SHorizontalBox::Slot().FillWidth(1.f).Padding(30.f, 0.f, 0.f, 0.f)
 						[
-							SNew(STextBlock).Text(FText::FromString(TEXT("AddOn"))).Font(FWowWindowStyle::TitleFont(10)).ColorAndOpacity(Gold)
+							SNew(STextBlock).Text(FText::FromString(FWowLocalizedStrings::CustomUi(TEXT("AddOn"), TEXT("插件"), TEXT("插件")))).Font(FWowWindowStyle::TitleFont(10)).ColorAndOpacity(Gold)
 						]
 						+ SHorizontalBox::Slot().AutoWidth()
 						[
 							SNew(SBox).WidthOverride(190.f)
 							[
-								SNew(STextBlock).Text(FText::FromString(TEXT("Status"))).Font(FWowWindowStyle::TitleFont(10)).ColorAndOpacity(Gold)
+								SNew(STextBlock).Text(FText::FromString(FWowLocalizedStrings::CustomUi(TEXT("Status"), TEXT("状态"), TEXT("狀態")))).Font(FWowWindowStyle::TitleFont(10)).ColorAndOpacity(Gold)
 							]
 						]
 					]
@@ -209,18 +235,21 @@ void SWowAddonList::Construct(const FArguments& InArgs)
 						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(6.f, 0.f, 0.f, 0.f)
 						[
 							SNew(STextBlock)
-							.Text(FText::FromString(TEXT("Load out of date AddOns")))
+							.Text(FText::FromString(FWowLocalizedStrings::Get().Glue(TEXT("ADDON_FORCE_LOAD"),
+								*FWowLocalizedStrings::CustomUi(TEXT("Load out of date AddOns"), TEXT("加载过期插件"), TEXT("載入過期插件")))))
 							.Font(FWowWindowStyle::TitleFont(11))
 							.ColorAndOpacity(Gold)
-							.ToolTipText(FText::FromString(FString::Printf(
-								TEXT("Also load addons whose .toc says an older game version (## Interface below %d)."),
-								FWowAddonSettings::ClientInterface)))
+							.ToolTipText(FText::FromString(FWowLocalizedStrings::CustomUi(
+									TEXT("Also load addons whose .toc says an older game version (## Interface below %d)."),
+									TEXT("同时加载 .toc 版本号较旧的插件（## Interface 低于 %d）。"),
+									TEXT("同時載入 .toc 版本號較舊的插件（## Interface 低於 %d）。"))
+								.Replace(TEXT("%d"), *FString::FromInt(FWowAddonSettings::ClientInterface))))
 						]
 						+ SHorizontalBox::Slot().FillWidth(1.f)[SNullWidget::NullWidget]
 						+ SHorizontalBox::Slot().AutoWidth()
 						[
 							bInGame
-								? MakeButton(TEXT("Copy Errors"), FOnClicked::CreateLambda([this]()
+								? MakeButton(FWowLocalizedStrings::CustomUi(TEXT("Copy Errors"), TEXT("复制错误"), TEXT("複製錯誤")), FOnClicked::CreateLambda([this]()
 									{
 										// Every addon's load result and errors, ready to paste into a bug report.
 										FString Text;
@@ -241,17 +270,21 @@ void SWowAddonList::Construct(const FArguments& InArgs)
 						SNew(SHorizontalBox)
 						+ SHorizontalBox::Slot().AutoWidth().Padding(0.f, 0.f, 6.f, 0.f)
 						[
-							MakeButton(TEXT("Enable All"), FOnClicked::CreateLambda([this]() { SetAll(true); return FReply::Handled(); }), 110.f)
+							MakeButton(FWowLocalizedStrings::Get().Glue(TEXT("ENABLE_ALL_ADDONS"),
+								*FWowLocalizedStrings::CustomUi(TEXT("Enable All"), TEXT("全部启用"), TEXT("全部啟用"))),
+								FOnClicked::CreateLambda([this]() { SetAll(true); return FReply::Handled(); }), 110.f)
 						]
 						+ SHorizontalBox::Slot().AutoWidth()
 						[
-							MakeButton(TEXT("Disable All"), FOnClicked::CreateLambda([this]() { SetAll(false); return FReply::Handled(); }), 110.f)
+							MakeButton(FWowLocalizedStrings::Get().Glue(TEXT("DISABLE_ALL_ADDONS"),
+								*FWowLocalizedStrings::CustomUi(TEXT("Disable All"), TEXT("全部禁用"), TEXT("全部停用"))),
+								FOnClicked::CreateLambda([this]() { SetAll(false); return FReply::Handled(); }), 110.f)
 						]
 						+ SHorizontalBox::Slot().FillWidth(1.f)[SNullWidget::NullWidget]
 						+ SHorizontalBox::Slot().AutoWidth().Padding(0.f, 0.f, 6.f, 0.f)
 						[
 							bInGame
-								? MakeButton(TEXT("Reload UI"), FOnClicked::CreateLambda([this]()
+								? MakeButton(FWowLocalizedStrings::CustomUi(TEXT("Reload UI"), TEXT("重载界面"), TEXT("重載介面")), FOnClicked::CreateLambda([this]()
 									{
 										Apply();
 										UWowUIManager::RequestReloadUI();
@@ -262,11 +295,15 @@ void SWowAddonList::Construct(const FArguments& InArgs)
 						]
 						+ SHorizontalBox::Slot().AutoWidth().Padding(0.f, 0.f, 6.f, 0.f)
 						[
-							MakeButton(TEXT("Okay"), FOnClicked::CreateLambda([this]() { Apply(); Close(); return FReply::Handled(); }), 90.f)
+							MakeButton(FWowLocalizedStrings::Get().Glue(TEXT("OKAY"),
+								*FWowLocalizedStrings::CustomUi(TEXT("Okay"), TEXT("确定"), TEXT("確定"))),
+								FOnClicked::CreateLambda([this]() { Apply(); Close(); return FReply::Handled(); }), 90.f)
 						]
 						+ SHorizontalBox::Slot().AutoWidth()
 						[
-							MakeButton(TEXT("Cancel"), FOnClicked::CreateLambda([this]() { Close(); return FReply::Handled(); }), 90.f)
+							MakeButton(FWowLocalizedStrings::Get().Glue(TEXT("CANCEL"),
+								*FWowLocalizedStrings::CustomUi(TEXT("Cancel"), TEXT("取消"), TEXT("取消"))),
+								FOnClicked::CreateLambda([this]() { Close(); return FReply::Handled(); }), 90.f)
 						]
 					]
 				]
@@ -281,7 +318,7 @@ bool SWowAddonList::WillLoad(const FWowAddonListEntry& Entry) const
 	const bool* State = Pending.Find(Entry.Name);
 	if (!State || !*State) return false;
 	if (FWowAddonSettings::IsOutOfDate(Entry.Interface) && !bLoadOutOfDate) return false;
-	return GetStatusText(Entry).ToString().Find(TEXT("ependency")) == INDEX_NONE;
+	return !HasDependencyIssue(Entry, Pending);
 }
 
 FText SWowAddonList::GetStatusText(const FWowAddonListEntry& Entry) const
@@ -295,11 +332,13 @@ FText SWowAddonList::GetStatusText(const FWowAddonListEntry& Entry) const
 		{
 			if (Pair.Key.Equals(Dep, ESearchCase::IgnoreCase)) { DepState = &Pair.Value; break; }
 		}
-		if (!DepState) Parts.Add(FString::Printf(TEXT("Missing dependency: %s"), *Dep));
-		else if (!*DepState) Parts.Add(FString::Printf(TEXT("Dependency disabled: %s"), *Dep));
+		if (!DepState) Parts.Add(FWowLocalizedStrings::CustomUi(TEXT("Missing dependency: "), TEXT("缺少依赖: "), TEXT("缺少相依插件: ")) + Dep);
+		else if (!*DepState) Parts.Add(FWowLocalizedStrings::CustomUi(TEXT("Dependency disabled: "), TEXT("依赖已禁用: "), TEXT("相依插件已停用: ")) + Dep);
 	}
-	if (FWowAddonSettings::IsOutOfDate(Entry.Interface)) Parts.Add(TEXT("Out of date"));
-	if (Entry.bLoadOnDemand) Parts.Add(TEXT("Load on demand"));
+	if (FWowAddonSettings::IsOutOfDate(Entry.Interface))
+		Parts.Add(FWowLocalizedStrings::CustomUi(TEXT("Out of date"), TEXT("已过期"), TEXT("已過期")));
+	if (Entry.bLoadOnDemand)
+		Parts.Add(FWowLocalizedStrings::CustomUi(TEXT("Load on demand"), TEXT("按需加载"), TEXT("按需載入")));
 	return FText::FromString(FString::Join(Parts, TEXT(", ")));
 }
 
@@ -391,7 +430,7 @@ void SWowAddonList::AddRow(const FWowAddonListEntry& Entry, int32 Depth)
 					.Text_Lambda([Entry]() { return FText::FromString(RuntimeLine(Entry)); })
 					.ToolTipText_Lambda([Name]() { return FText::FromString(FWowAddonErrorLog::Describe(Name)); })
 					.AutoWrapText(true)
-					.Font(FCoreStyle::GetDefaultFontStyle("Regular", 9))
+					.Font(FWowWindowStyle::TitleFont(9))
 					.ColorAndOpacity_Lambda([Entry]() { return FSlateColor(RuntimeColor(Entry)); })
 				]
 			]
@@ -402,11 +441,10 @@ void SWowAddonList::AddRow(const FWowAddonListEntry& Entry, int32 Depth)
 					SNew(STextBlock)
 					.Text_Lambda([this, Entry]() { return GetStatusText(Entry); })
 					.AutoWrapText(true)
-					.Font(FCoreStyle::GetDefaultFontStyle("Regular", 9))
+					.Font(FWowWindowStyle::TitleFont(9))
 					.ColorAndOpacity_Lambda([this, Entry]()
 					{
-						const FString Status = GetStatusText(Entry).ToString();
-						const bool bBad = Status.Contains(TEXT("ependency")) || (Status.Contains(TEXT("Out of date")) && !bLoadOutOfDate);
+						const bool bBad = HasDependencyIssue(Entry, Pending) || (FWowAddonSettings::IsOutOfDate(Entry.Interface) && !bLoadOutOfDate);
 						return FSlateColor(bBad ? Red : FLinearColor(0.75f, 0.75f, 0.75f));
 					})
 				]
@@ -431,7 +469,11 @@ void SWowAddonList::RebuildRows()
 		RowBox->AddSlot().AutoHeight().Padding(8.f, 20.f)
 		[
 			SNew(STextBlock)
-			.Text(FText::FromString(TEXT("No addons found in Interface\\AddOns.")))
+			.Text(FText::FromString(FWowLocalizedStrings::CustomUi(
+				TEXT("No addons found in Interface\\AddOns."),
+				TEXT("在 Interface\\AddOns 中未找到插件。"),
+				TEXT("在 Interface\\AddOns 中未找到插件。"))))
+			.Font(FWowWindowStyle::TitleFont(11))
 			.ColorAndOpacity(Grey)
 		];
 		return;

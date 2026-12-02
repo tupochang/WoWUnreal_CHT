@@ -7531,10 +7531,30 @@ bool AWowGameplayController::HandleUiMousePress(const FString& Button, int64& Pr
 			ActionDragStartPosition = FVector2D(MouseX, MouseY);
 		}
 	}
-	FrameManager->DispatchMouseDown(HitFrame, Button);
-	if (FrameManager->IsFrameClickRegistered(HitFrame, Button, true))
+	auto IsNativelyHandledMicroOrMapButton = [FrameManager](int64 Handle) -> bool
 	{
-		FrameManager->DispatchClick(HitFrame, Button, true);
+		int32 Guard = 0;
+		while (Handle >= 0 && Guard++ < 32)
+		{
+			const FString FrameName = FrameManager->GetFrameName(Handle);
+			if (FrameName.Equals(TEXT("CharacterMicroButton"), ESearchCase::IgnoreCase)
+				|| FrameName.Equals(TEXT("AchievementMicroButton"), ESearchCase::IgnoreCase)
+				|| FrameName.Equals(TEXT("CharacterFrameCloseButton"), ESearchCase::IgnoreCase)
+				|| FrameName.Equals(TEXT("MiniMapWorldMapButton"), ESearchCase::IgnoreCase))
+			{
+				return true;
+			}
+			Handle = FrameManager->GetParentHandle(Handle);
+		}
+		return false;
+	};
+	if (!(Button.Equals(TEXT("LeftButton"), ESearchCase::IgnoreCase) && IsNativelyHandledMicroOrMapButton(HitFrame)))
+	{
+		FrameManager->DispatchMouseDown(HitFrame, Button);
+		if (FrameManager->IsFrameClickRegistered(HitFrame, Button, true))
+		{
+			FrameManager->DispatchClick(HitFrame, Button, true);
+		}
 	}
 
 	return true;
@@ -7601,6 +7621,12 @@ bool AWowGameplayController::HandleUiMouseRelease(const FString& Button, int64& 
 		WasReleasedOverNamed(TEXT("CharacterFrameCloseButton")))
 	{
 		OnCharacterKey();
+		return true;
+	}
+	if (Button.Equals(TEXT("LeftButton"), ESearchCase::IgnoreCase) &&
+		WasReleasedOverNamed(TEXT("MiniMapWorldMapButton")))
+	{
+		OnToggleMap();
 		return true;
 	}
 	if (Button.Equals(TEXT("LeftButton"), ESearchCase::IgnoreCase))

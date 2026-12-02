@@ -759,6 +759,17 @@ bool LoadAddonInternal(
 			if (Handle >= 0) FrameManager->SetFrameVisible(Handle, false);
 		}
 	}
+	// BigFoot's BFVolumnMuteButton / BFVolumnSlider are declared unanchored and parentless in XML
+	// (BigFoot\Mods\BFVolumn\frame.xml) and only reparented into BigFoot's config panel later.
+	// Real WoW does not render unanchored frames; keep them hidden until ModConfig anchors/shows them.
+	if (FrameManager && AddonName.Equals(TEXT("BigFoot"), ESearchCase::IgnoreCase))
+	{
+		for (const TCHAR* UnanchoredName : { TEXT("BFVolumnMuteButton"), TEXT("BFVolumnSlider"), TEXT("BFVolumnSilder") })
+		{
+			const int64 Handle = FrameManager->FindFrame(UnanchoredName);
+			if (Handle >= 0) FrameManager->SetFrameVisible(Handle, false);
+		}
+	}
 	if (EventSystem)
 	{
 		EventSystem->FireEvent(TEXT("ADDON_LOADED"), { AddonName });

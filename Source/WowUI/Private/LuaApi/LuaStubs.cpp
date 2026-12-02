@@ -8149,6 +8149,7 @@ void WowLuaApi::RegisterStubs(lua_State* L)
         return 0;
     });
     lua_register(L, "ToggleWorldMap", [](lua_State* L2) -> int { auto* C=WowLuaApi::GetContext(L2); if(C && C->RunBinding) C->RunBinding(TEXT("TOGGLEWORLDMAP"),true); return 0; });
+    lua_register(L, "__WowToggleWorldMap", [](lua_State* L2) -> int { auto* C=WowLuaApi::GetContext(L2); if(C && C->RunBinding) C->RunBinding(TEXT("TOGGLEWORLDMAP"),true); return 0; });
     lua_register(L, "OpenWorldMap", [](lua_State* L2) -> int { auto* C=WowLuaApi::GetContext(L2); if(C && C->RunBinding) C->RunBinding(TEXT("OPENWORLDMAP"),true); return 0; });
     lua_register(L, "CloseWorldMap", [](lua_State* L2) -> int { auto* C=WowLuaApi::GetContext(L2); if(C && C->RunBinding) C->RunBinding(TEXT("CLOSEWORLDMAP"),true); return 0; });
     lua_register(L, "GetCoinText", [](lua_State* L2) -> int { lua_pushstring(L2, "0g"); return 1; });

@@ -5934,8 +5934,14 @@ static int LF_TooltipSetBagItem(lua_State* L)
 			Item->GetMaxDurability(),
 			/*bEquipped*/ false,
 			ItemGuid);
-        // Stock ContainerFrame relies on SetBagItem itself showing the tooltip.
-        Ctx->FrameManager->SetFrameVisible(TooltipHandle, true);
+        // Stock ContainerFrame relies on SetBagItem itself showing GameTooltip,
+        // while hidden addon scanning tooltips (e.g. MerInspectTooltip) should remain hidden.
+        const FString TipName = Ctx->FrameManager->GetFrameName(TooltipHandle);
+        if (TipName.Equals(TEXT("GameTooltip"), ESearchCase::IgnoreCase)
+            || TipName.StartsWith(TEXT("ShoppingTooltip"), ESearchCase::IgnoreCase))
+        {
+            Ctx->FrameManager->SetFrameVisible(TooltipHandle, true);
+        }
 	}
 	return 0;
 }
@@ -6003,7 +6009,10 @@ static int LF_TooltipSetInventoryItem(lua_State* L)
 		Ctx->FrameManager->TooltipSetItemDetails(TooltipHandle, StoredEntry, BuildTooltipItemLink(StoredEntry),
 			FMath::Max(Stored->GetStackCount(), 1), FString(), Stored->GetDurability(), Stored->GetMaxDurability(),
 			/*bEquipped*/ false, Guid);
-		Ctx->FrameManager->SetFrameVisible(TooltipHandle, true);
+		const FString TipName = Ctx->FrameManager->GetFrameName(TooltipHandle);
+		const bool bShowTip = TipName.Equals(TEXT("GameTooltip"), ESearchCase::IgnoreCase)
+			|| TipName.StartsWith(TEXT("ShoppingTooltip"), ESearchCase::IgnoreCase);
+		if (bShowTip) Ctx->FrameManager->SetFrameVisible(TooltipHandle, true);
 		lua_pushboolean(L, true); lua_pushboolean(L, false); lua_pushnumber(L, 0);
 		return 3;
 	}
@@ -6012,6 +6021,9 @@ static int LF_TooltipSetInventoryItem(lua_State* L)
 		return 0;
 	}
 
+	const FString InvTipName = Ctx->FrameManager->GetFrameName(TooltipHandle);
+	const bool bShowInvTip = InvTipName.Equals(TEXT("GameTooltip"), ESearchCase::IgnoreCase)
+		|| InvTipName.StartsWith(TEXT("ShoppingTooltip"), ESearchCase::IgnoreCase);
 	FWowPlayerEntity* Player = Ctx->EntityManager->GetLocalPlayer();
 	if (!Player) return 0;
 	const uint64 ItemGuid = Player->GetEquipmentItemGuid(static_cast<uint8>(SlotId - 1));
@@ -6037,7 +6049,7 @@ static int LF_TooltipSetInventoryItem(lua_State* L)
             if(Item->bTempEnchantTimed) Ctx->FrameManager->TooltipAddLine(TooltipHandle,FString::Printf(TEXT("%d seconds remaining"),FMath::CeilToInt(Item->GetTempEnchantRemainingMs()/1000)),.8f,.8f,.8f,false);
             if(Item->GetEnchantmentCharges(1)>0) Ctx->FrameManager->TooltipAddLine(TooltipHandle,FString::Printf(TEXT("%u charges"),Item->GetEnchantmentCharges(1)),1,1,1,false);
         }
-        Ctx->FrameManager->SetFrameVisible(TooltipHandle,true);
+        if (bShowInvTip) Ctx->FrameManager->SetFrameVisible(TooltipHandle,true);
         lua_pushboolean(L, true); lua_pushboolean(L, false); lua_pushnumber(L, 0);
         return 3;
 	}
@@ -6046,7 +6058,7 @@ static int LF_TooltipSetInventoryItem(lua_State* L)
     if (Entry)
     {
         Ctx->FrameManager->TooltipSetItemDetails(TooltipHandle,Entry,BuildTooltipItemLink(Entry),1,FString());
-        Ctx->FrameManager->SetFrameVisible(TooltipHandle,true);
+        if (bShowInvTip) Ctx->FrameManager->SetFrameVisible(TooltipHandle,true);
     }
     lua_pushboolean(L, Entry != 0); lua_pushboolean(L, false); lua_pushnumber(L, 0);
     return 3;

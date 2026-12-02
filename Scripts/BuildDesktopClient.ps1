@@ -23,7 +23,7 @@ Copy-Item -LiteralPath (Join-Path $ProjectRoot 'Content\Splash\WowUnrealSplashNo
 foreach ($settingsApp in @($false,$true)) {
     if (($Program -eq 'Launcher' -and $settingsApp) -or ($Program -eq 'Settings' -and !$settingsApp)) { continue }
     $name = if ($settingsApp) { 'WowUnrealSettings.exe' } else { 'Launcher.exe' }
-    $compileArgs = @('/nologo','/target:winexe',"/win32icon:$icon","/out:$(Join-Path $output $name)",'/reference:System.Windows.Forms.dll','/reference:System.Drawing.dll','/reference:System.Core.dll','/reference:System.Device.dll','/reference:System.Web.Extensions.dll')
+    $compileArgs = @('/nologo','/codepage:65001','/target:winexe',"/win32icon:$icon","/out:$(Join-Path $output $name)",'/reference:System.Windows.Forms.dll','/reference:System.Drawing.dll','/reference:System.Core.dll','/reference:System.Device.dll','/reference:System.Web.Extensions.dll')
     if ($settingsApp) { $compileArgs += '/define:SETTINGS_APP' }
     & $compiler @compileArgs $source $startupSource
     if ($LASTEXITCODE -ne 0) { throw "Compilation failed: $name" }

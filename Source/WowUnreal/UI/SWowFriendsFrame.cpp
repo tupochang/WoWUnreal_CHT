@@ -1,4 +1,5 @@
 #include "SWowFriendsFrame.h"
+#include "WowLocalizedStrings.h"
 #include "WowColor.h"
 #include "WowTextCentering.h"
 #include "WowWindowStyle.h"
@@ -171,11 +172,13 @@ FString SWowFriendsFrame::ContactName(uint64 Guid, const FString& Fallback) cons
     if (!Fallback.IsEmpty()) return Fallback;
     if (const UWowConnectionManager* C = ConnectionManager.Get())
         if (const FString* Cached = C->PacketHandler.PlayerNameCache.Find(Guid)) return *Cached;
-    return TEXT("Unknown");
+    return FWowLocalizedStrings::Get().Global(TEXT("UNKNOWN"), TEXT("Unknown"));
 }
 
 FString SWowFriendsFrame::ClassName(uint32 ClassId)
 {
+    const FString DbcName = FDbcStore::Get().ClassName(ClassId);
+    if (!DbcName.IsEmpty()) return DbcName;
     static const TCHAR* Classes[] = {TEXT(""), TEXT("Warrior"), TEXT("Paladin"), TEXT("Hunter"), TEXT("Rogue"),
         TEXT("Priest"), TEXT("Death Knight"), TEXT("Shaman"), TEXT("Mage"), TEXT("Warlock"), TEXT(""), TEXT("Druid")};
     return ClassId < UE_ARRAY_COUNT(Classes) ? Classes[ClassId] : TEXT("");
@@ -576,9 +579,16 @@ void SWowFriendsFrame::BuildArt(SCanvas& Canvas) const
     Place(Canvas, 256, 0, 128, 256, Img(Art(TR)));
     Place(Canvas, 0, 256, 256, 256, Img(Art(BL)));
     Place(Canvas, 256, 256, 128, 256, Img(Art(BR)));
-    static const TCHAR* Titles[] = {TEXT("Friends List"), TEXT("Who List"), TEXT("Guild"), TEXT("Chat Channels"), TEXT("Raid")};
+    const FString Titles[] = {
+        FWowLocalizedStrings::Get().Global(TEXT("FRIENDS_LIST"), *FWowLocalizedStrings::CustomUi(TEXT("Friends List"), TEXT("好友列表"), TEXT("好友列表"))),
+        FWowLocalizedStrings::Get().Global(TEXT("WHO_LIST"), *FWowLocalizedStrings::CustomUi(TEXT("Who List"), TEXT("查询列表"), TEXT("查詢列表"))),
+        FWowLocalizedStrings::Get().Global(TEXT("GUILD"), *FWowLocalizedStrings::CustomUi(TEXT("Guild"), TEXT("公会"), TEXT("公會"))),
+        FWowLocalizedStrings::Get().Global(TEXT("CHAT_CHANNELS"), *FWowLocalizedStrings::CustomUi(TEXT("Chat Channels"), TEXT("聊天频道"), TEXT("聊天頻道"))),
+        FWowLocalizedStrings::Get().Global(TEXT("RAID"), *FWowLocalizedStrings::CustomUi(TEXT("Raid"), TEXT("团队"), TEXT("團隊")))
+    };
     FString Title = Titles[uint8(Tab)];
-    if (Tab == ETab::Friends && bIgnoreList) Title = TEXT("Ignore List");
+    if (Tab == ETab::Friends && bIgnoreList)
+        Title = FWowLocalizedStrings::Get().Global(TEXT("IGNORE_LIST"), *FWowLocalizedStrings::CustomUi(TEXT("Ignore List"), TEXT("屏蔽列表"), TEXT("忽略名單")));
     if (Tab == ETab::Guild && ConnectionManager.IsValid() && !ConnectionManager->PacketHandler.GuildName.IsEmpty())
         Title = ConnectionManager->PacketHandler.GuildName;
     Place(Canvas, 70, 16, 250, 16, WowTitleBox(Label(Title, 12, NormalFontColor(), ETextJustify::Center), Fnt(12)));
@@ -587,7 +597,13 @@ void SWowFriendsFrame::BuildArt(SCanvas& Canvas) const
 void SWowFriendsFrame::BuildTabs(SCanvas& Canvas)
 {
     // FriendsFrameTab1..5 (CharacterFrameTabButtonTemplate): BOTTOMLEFT 11,46, each -15 over the previous.
-    static const TCHAR* Names[] = {TEXT("Friends"), TEXT("Who"), TEXT("Guild"), TEXT("Chat"), TEXT("Raid")};
+    const FString Names[] = {
+        FWowLocalizedStrings::Get().Global(TEXT("FRIENDS"), *FWowLocalizedStrings::CustomUi(TEXT("Friends"), TEXT("好友"), TEXT("好友"))),
+        FWowLocalizedStrings::Get().Global(TEXT("WHO"), *FWowLocalizedStrings::CustomUi(TEXT("Who"), TEXT("查询"), TEXT("查詢"))),
+        FWowLocalizedStrings::Get().Global(TEXT("GUILD"), *FWowLocalizedStrings::CustomUi(TEXT("Guild"), TEXT("公会"), TEXT("公會"))),
+        FWowLocalizedStrings::Get().Global(TEXT("CHAT"), *FWowLocalizedStrings::CustomUi(TEXT("Chat"), TEXT("聊天"), TEXT("聊天"))),
+        FWowLocalizedStrings::Get().Global(TEXT("RAID"), *FWowLocalizedStrings::CustomUi(TEXT("Raid"), TEXT("团队"), TEXT("團隊")))
+    };
     float X = 11.f;
     const float Y = FrameH - 46.f - 32.f;
     const FSlateFontInfo TabFont = Fnt(10);
@@ -626,10 +642,12 @@ void SWowFriendsFrame::BuildFriends(SCanvas& Canvas)
     });
     int32 Online = 0;
     for (const FWowFriendInfo* F : Friends) Online += IsOnline(*F) ? 1 : 0;
-    Place(Canvas, 80, 44, 260, 18, Label(FString::Printf(TEXT("Online  •  Friends %d / %d"), Online, Friends.Num()), 12, GreenFontColor()));
+    const FString OnlineWord = FWowLocalizedStrings::Get().Global(TEXT("FRIENDS_LIST_ONLINE"), *FWowLocalizedStrings::CustomUi(TEXT("Online"), TEXT("在线"), TEXT("上線")));
+    const FString FriendsWord = FWowLocalizedStrings::Get().Global(TEXT("FRIENDS"), *FWowLocalizedStrings::CustomUi(TEXT("Friends"), TEXT("好友"), TEXT("好友")));
+    Place(Canvas, 80, 44, 260, 18, Label(FString::Printf(TEXT("%s  •  %s %d / %d"), *OnlineWord, *FriendsWord, Online, Friends.Num()), 12, GreenFontColor()));
 
     // FriendsTabHeaderTab1/2 (TabButtonTemplate) at TOPLEFT 30,-64.
-    auto HeaderTab = [this, &Canvas](float X, const TCHAR* Text, bool bActive, bool bIgnore)
+    auto HeaderTab = [this, &Canvas](float X, const FString& Text, bool bActive, bool bIgnore)
     {
         const FString Art = bActive ? TEXT("Interface\\HelpFrame\\HelpFrameTab-Active") : TEXT("Interface\\HelpFrame\\HelpFrameTab-Inactive");
         const float ArtY = bActive ? 67.f : 64.f; // TabButtonTemplate: active art 3 lower
@@ -644,13 +662,15 @@ void SWowFriendsFrame::BuildFriends(SCanvas& Canvas)
                 return FReply::Handled();
             }));
     };
-    HeaderTab(30, TEXT("Friends"), true, false);
-    HeaderTab(120, TEXT("Ignore"), false, true);
+    HeaderTab(30, FriendsWord, true, false);
+    HeaderTab(120, FWowLocalizedStrings::Get().Global(TEXT("IGNORE"), *FWowLocalizedStrings::CustomUi(TEXT("Ignore"), TEXT("屏蔽"), TEXT("忽略"))), false, true);
 
     // FriendsFrameFriendsScrollFrame TOPLEFT 21,-100, 302x307; FRIENDS_BUTTON_NORMAL_HEIGHT 34.
     TSharedRef<SVerticalBox> List = SNew(SVerticalBox);
     if (Friends.IsEmpty())
-        List->AddSlot().AutoHeight().Padding(FMargin(14 * Scale, 8 * Scale, 0, 0))[ Label(TEXT("You have no friends listed."), 12, HighlightFontColor()) ];
+        List->AddSlot().AutoHeight().Padding(FMargin(14 * Scale, 8 * Scale, 0, 0))[ Label(
+            FWowLocalizedStrings::CustomUi(TEXT("You have no friends listed."), TEXT("你的好友列表为空。"), TEXT("你的好友列表為空。")),
+            12, HighlightFontColor()) ];
     for (const FWowFriendInfo* F : Friends)
     {
         const FString Name = ContactName(F->Guid, F->Name);
@@ -659,8 +679,8 @@ void SWowFriendsFrame::BuildFriends(SCanvas& Canvas)
         if (bOnline && (F->Status & 0x2)) NameLine += TEXT(" <AFK>");
         if (bOnline && (F->Status & 0x4)) NameLine += TEXT(" <DND>");
         const FString Info = bOnline
-            ? FString::Printf(TEXT("Level %d %s"), F->Level, *ClassName(F->Class))
-            : TEXT("Offline");
+            ? FWowLocalizedStrings::Get().FormatGlobal(TEXT("FRIENDS_LEVEL_TEMPLATE"), TEXT("Level %d %s"), { FString::FromInt(F->Level), ClassName(F->Class) })
+            : FWowLocalizedStrings::Get().Global(TEXT("FRIENDS_LIST_OFFLINE"), *FWowLocalizedStrings::CustomUi(TEXT("Offline"), TEXT("离线"), TEXT("離線")));
         const FString Zone = bOnline ? ZoneName(F->AreaId) : FString();
         const uint64 Guid = F->Guid;
         TSharedRef<SWidget> Content = SNew(SBox).HeightOverride(34 * Scale)
@@ -692,9 +712,12 @@ void SWowFriendsFrame::BuildFriends(SCanvas& Canvas)
     const FWowFriendInfo* const* Selected = Friends.FindByPredicate([this](const FWowFriendInfo* F) { return F->Guid == SelectedFriend; });
     const FString SelectedName = Selected ? ContactName((*Selected)->Guid, (*Selected)->Name) : FString();
     const bool bSelectedOnline = Selected && IsOnline(**Selected);
-    Place(Canvas, 15, FrameH - 81 - 21, 131, 21, PanelButton(TEXT("Add Friend"), 131, 21, [this]() { OpenPopup(EPopup::AddFriend); }));
+    Place(Canvas, 15, FrameH - 81 - 21, 131, 21, PanelButton(
+        FWowLocalizedStrings::Get().Global(TEXT("ADD_FRIEND"), *FWowLocalizedStrings::CustomUi(TEXT("Add Friend"), TEXT("添加好友"), TEXT("新增好友"))),
+        131, 21, [this]() { OpenPopup(EPopup::AddFriend); }));
     Place(Canvas, FrameW - 41 - 131, FrameH - 81 - 21, 131, 21,
-        PanelButton(TEXT("Send Message"), 131, 21, [this, SelectedName]() { Whisper(SelectedName); }, bSelectedOnline));
+        PanelButton(FWowLocalizedStrings::Get().Global(TEXT("SEND_MESSAGE"), *FWowLocalizedStrings::CustomUi(TEXT("Send Message"), TEXT("发送消息"), TEXT("發送訊息"))),
+            131, 21, [this, SelectedName]() { Whisper(SelectedName); }, bSelectedOnline));
 }
 
 void SWowFriendsFrame::BuildIgnore(SCanvas& Canvas)
@@ -702,7 +725,7 @@ void SWowFriendsFrame::BuildIgnore(SCanvas& Canvas)
     const UWowConnectionManager* C = ConnectionManager.Get();
     TArray<const FWowFriendInfo*> Ignored;
     if (C) for (const FWowFriendInfo& F : C->PacketHandler.FriendsList) if (F.Flags & 0x2) Ignored.Add(&F);
-    auto HeaderTab = [this, &Canvas](float X, const TCHAR* Text, bool bActive, bool bIgnore)
+    auto HeaderTab = [this, &Canvas](float X, const FString& Text, bool bActive, bool bIgnore)
     {
         const FString Art = bActive ? TEXT("Interface\\HelpFrame\\HelpFrameTab-Active") : TEXT("Interface\\HelpFrame\\HelpFrameTab-Inactive");
         const float ArtY = bActive ? 67.f : 64.f; // TabButtonTemplate: active art 3 lower
@@ -717,13 +740,15 @@ void SWowFriendsFrame::BuildIgnore(SCanvas& Canvas)
                 return FReply::Handled();
             }));
     };
-    HeaderTab(30, TEXT("Friends"), false, false);
-    HeaderTab(120, TEXT("Ignore"), true, true);
+    HeaderTab(30, FWowLocalizedStrings::Get().Global(TEXT("FRIENDS"), *FWowLocalizedStrings::CustomUi(TEXT("Friends"), TEXT("好友"), TEXT("好友"))), false, false);
+    HeaderTab(120, FWowLocalizedStrings::Get().Global(TEXT("IGNORE"), *FWowLocalizedStrings::CustomUi(TEXT("Ignore"), TEXT("屏蔽"), TEXT("忽略"))), true, true);
 
     // FriendsFrameIgnoreButton1.. at TOPLEFT 21,-102, 298x16.
     TSharedRef<SVerticalBox> List = SNew(SVerticalBox);
     if (Ignored.IsEmpty())
-        List->AddSlot().AutoHeight().Padding(FMargin(14 * Scale, 6 * Scale, 0, 0))[ Label(TEXT("You are not ignoring anyone."), 12, HighlightFontColor()) ];
+        List->AddSlot().AutoHeight().Padding(FMargin(14 * Scale, 6 * Scale, 0, 0))[ Label(
+            FWowLocalizedStrings::CustomUi(TEXT("You are not ignoring anyone."), TEXT("你没有屏蔽任何玩家。"), TEXT("你沒有忽略任何玩家。")),
+            12, HighlightFontColor()) ];
     for (const FWowFriendInfo* F : Ignored)
     {
         const uint64 Guid = F->Guid;
@@ -736,19 +761,27 @@ void SWowFriendsFrame::BuildIgnore(SCanvas& Canvas)
     }
     // FriendsFrameIgnoreScrollFrame TOPRIGHT -65,-99, 298 x 309.
     PlaceScrolled(Canvas, 1, 21, 99, 298, 309, List, 325.f, 99.f, 309.f);
-    Place(Canvas, 15, FrameH - 81 - 21, 131, 21, PanelButton(TEXT("Ignore Player"), 131, 21, [this]() { OpenPopup(EPopup::AddIgnore); }));
+    Place(Canvas, 15, FrameH - 81 - 21, 131, 21, PanelButton(
+        FWowLocalizedStrings::Get().Global(TEXT("IGNORE_PLAYER"), *FWowLocalizedStrings::CustomUi(TEXT("Ignore Player"), TEXT("屏蔽玩家"), TEXT("忽略玩家"))),
+        131, 21, [this]() { OpenPopup(EPopup::AddIgnore); }));
     const uint64 Selected = SelectedIgnore;
     const bool bValid = Ignored.ContainsByPredicate([Selected](const FWowFriendInfo* F) { return F->Guid == Selected; });
     Place(Canvas, FrameW - 38 - 134, FrameH - 81 - 21, 134, 21,
-        PanelButton(TEXT("Remove Player"), 134, 21, [this, Selected]() { RemoveIgnore(Selected); SelectedIgnore = 0; }, bValid));
+        PanelButton(FWowLocalizedStrings::Get().Global(TEXT("STOP_IGNORE"), *FWowLocalizedStrings::CustomUi(TEXT("Remove Player"), TEXT("取消屏蔽"), TEXT("取消忽略"))),
+            134, 21, [this, Selected]() { RemoveIgnore(Selected); SelectedIgnore = 0; }, bValid));
 }
 
 void SWowFriendsFrame::BuildWho(SCanvas& Canvas)
 {
     const UWowConnectionManager* C = ConnectionManager.Get();
     // WhoFrameColumnHeader1..4 (WhoFrame-ColumnTabs) at TOPLEFT 20,-70, each -2 over the previous.
-    struct FColumn { const TCHAR* Text; float W; };
-    static const FColumn Columns[] = {{TEXT("Name"), 83}, {TEXT("Zone"), 95}, {TEXT("Level"), 40}, {TEXT("Class"), 86}};
+    struct FColumn { FString Text; float W; };
+    const FColumn Columns[] = {
+        { FWowLocalizedStrings::Get().Global(TEXT("NAME"), *FWowLocalizedStrings::CustomUi(TEXT("Name"), TEXT("姓名"), TEXT("名稱"))), 83 },
+        { FWowLocalizedStrings::Get().Global(TEXT("ZONE"), *FWowLocalizedStrings::CustomUi(TEXT("Zone"), TEXT("地区"), TEXT("地區"))), 95 },
+        { FWowLocalizedStrings::Get().Global(TEXT("LEVEL_ABBR"), *FWowLocalizedStrings::CustomUi(TEXT("Level"), TEXT("等级"), TEXT("等級"))), 40 },
+        { FWowLocalizedStrings::Get().Global(TEXT("CLASS"), *FWowLocalizedStrings::CustomUi(TEXT("Class"), TEXT("职业"), TEXT("職業"))), 86 }
+    };
     float X = 20.f;
     for (const FColumn& Column : Columns)
     {
@@ -788,8 +821,15 @@ void SWowFriendsFrame::BuildWho(SCanvas& Canvas)
     if (C)
     {
         const uint32 Total = C->PacketHandler.WhoTotalCount;
-        FString Totals = FString::Printf(TEXT("%u %s total"), Total, Total == 1 ? TEXT("player") : TEXT("players"));
-        if (Total > uint32(Results.Num())) Totals += FString::Printf(TEXT(" (%d shown)"), Results.Num());
+        FString Totals = FWowLocalizedStrings::CustomUi(
+            *FString::Printf(TEXT("%u %s total"), Total, Total == 1 ? TEXT("player") : TEXT("players")),
+            *FString::Printf(TEXT("共找到 %u 名玩家"), Total),
+            *FString::Printf(TEXT("共找到 %u 名玩家"), Total));
+        if (Total > uint32(Results.Num()))
+            Totals += FWowLocalizedStrings::CustomUi(
+                *FString::Printf(TEXT(" (%d shown)"), Results.Num()),
+                *FString::Printf(TEXT("（显示 %d 名）"), Results.Num()),
+                *FString::Printf(TEXT("（顯示 %d 名）"), Results.Num()));
         Place(Canvas, 19, FrameH - 127 - 16, 298, 16, Label(Totals, 12, NormalFontColor(), ETextJustify::Center));
     }
     // WhoFrameEditBox: typing filters like /who; Enter sends. It fills the frame art's own input
@@ -827,11 +867,15 @@ void SWowFriendsFrame::BuildWho(SCanvas& Canvas)
     // WhoFrameWhoButton / AddFriend / GroupInvite at BOTTOMRIGHT -40,82, right to left.
     const FString SelectedName = Results.IsValidIndex(SelectedWho) ? Results[SelectedWho].Name : FString();
     const float By = FrameH - 82 - 22;
-    Place(Canvas, FrameW - 40 - 120 - 120 - 85, By, 85, 22, PanelButton(TEXT("Refresh"), 85, 22, [this]() { SendWho(WhoText); }));
-    Place(Canvas, FrameW - 40 - 120 - 120, By, 120, 22, PanelButton(TEXT("Add Friend"), 120, 22,
-        [this, SelectedName]() { AddFriend(SelectedName); }, !SelectedName.IsEmpty()));
-    Place(Canvas, FrameW - 40 - 120, By, 120, 22, PanelButton(TEXT("Group Invite"), 120, 22,
-        [this, SelectedName]() { InvitePlayer(SelectedName); }, !SelectedName.IsEmpty()));
+    Place(Canvas, FrameW - 40 - 120 - 120 - 85, By, 85, 22, PanelButton(
+        FWowLocalizedStrings::Get().Global(TEXT("REFRESH"), *FWowLocalizedStrings::CustomUi(TEXT("Refresh"), TEXT("刷新"), TEXT("重新整理"))),
+        85, 22, [this]() { SendWho(WhoText); }));
+    Place(Canvas, FrameW - 40 - 120 - 120, By, 120, 22, PanelButton(
+        FWowLocalizedStrings::Get().Global(TEXT("ADD_FRIEND"), *FWowLocalizedStrings::CustomUi(TEXT("Add Friend"), TEXT("添加好友"), TEXT("新增好友"))),
+        120, 22, [this, SelectedName]() { AddFriend(SelectedName); }, !SelectedName.IsEmpty()));
+    Place(Canvas, FrameW - 40 - 120, By, 120, 22, PanelButton(
+        FWowLocalizedStrings::Get().Global(TEXT("GROUP_INVITE"), *FWowLocalizedStrings::CustomUi(TEXT("Group Invite"), TEXT("组队邀请"), TEXT("組隊邀請"))),
+        120, 22, [this, SelectedName]() { InvitePlayer(SelectedName); }, !SelectedName.IsEmpty()));
 }
 
 void SWowFriendsFrame::BuildGuild(SCanvas& Canvas)
@@ -839,7 +883,9 @@ void SWowFriendsFrame::BuildGuild(SCanvas& Canvas)
     const UWowConnectionManager* C = ConnectionManager.Get();
     if (!C || C->PacketHandler.GuildName.IsEmpty())
     {
-        Place(Canvas, 24, 120, 300, 40, Label(TEXT("You are not in a guild."), 12, NormalFontColor(), ETextJustify::Center));
+        Place(Canvas, 24, 120, 300, 40, Label(
+            FWowLocalizedStrings::Get().Global(TEXT("ERR_GUILD_PLAYER_NOT_IN_GUILD"), *FWowLocalizedStrings::CustomUi(TEXT("You are not in a guild."), TEXT("你不在一个公会中。"), TEXT("你不在任何公會中。"))),
+            12, NormalFontColor(), ETextJustify::Center));
         return;
     }
     const auto& H = C->PacketHandler;
@@ -855,15 +901,27 @@ void SWowFriendsFrame::BuildGuild(SCanvas& Canvas)
         if ((A.Status != 0) != (B.Status != 0)) return A.Status != 0;
         return A.Name < B.Name;
     });
-    Place(Canvas, 80, 44, 260, 16, Label(FString::Printf(TEXT("%d Guild Members (%d Online)"), H.GuildRoster.Num(), OnlineCount), 10, HighlightFontColor()));
+    Place(Canvas, 80, 44, 260, 16, Label(
+        FWowLocalizedStrings::CustomUi(
+            *FString::Printf(TEXT("%d Guild Members (%d Online)"), H.GuildRoster.Num(), OnlineCount),
+            *FString::Printf(TEXT("%d 名公会成员（%d 在线）"), H.GuildRoster.Num(), OnlineCount),
+            *FString::Printf(TEXT("%d 名公會成員（%d 上線）"), H.GuildRoster.Num(), OnlineCount)),
+        10, HighlightFontColor()));
     // Show Offline Members (GuildFrameLFGButton position, top right).
     Place(Canvas, 200, 58, 20, 20,
         SNew(SCheckBox).IsChecked_Lambda([this]() { return bGuildShowOffline ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
         .OnCheckStateChanged_Lambda([this](ECheckBoxState State) { bGuildShowOffline = State == ECheckBoxState::Checked; Rebuild(); }));
-    Place(Canvas, 222, 60, 120, 16, Label(TEXT("Show Offline"), 10, NormalFontColor()));
+    Place(Canvas, 222, 60, 120, 16, Label(
+        FWowLocalizedStrings::Get().Global(TEXT("SHOW_OFFLINE_MEMBERS"), *FWowLocalizedStrings::CustomUi(TEXT("Show Offline"), TEXT("显示离线成员"), TEXT("顯示離線成員"))),
+        10, NormalFontColor()));
 
-    struct FColumn { const TCHAR* Text; float W; };
-    static const FColumn Columns[] = {{TEXT("Name"), 83}, {TEXT("Zone"), 95}, {TEXT("Level"), 40}, {TEXT("Class"), 86}};
+    struct FColumn { FString Text; float W; };
+    const FColumn Columns[] = {
+        { FWowLocalizedStrings::Get().Global(TEXT("NAME"), *FWowLocalizedStrings::CustomUi(TEXT("Name"), TEXT("姓名"), TEXT("名稱"))), 83 },
+        { FWowLocalizedStrings::Get().Global(TEXT("ZONE"), *FWowLocalizedStrings::CustomUi(TEXT("Zone"), TEXT("地区"), TEXT("地區"))), 95 },
+        { FWowLocalizedStrings::Get().Global(TEXT("LEVEL_ABBR"), *FWowLocalizedStrings::CustomUi(TEXT("Level"), TEXT("等级"), TEXT("等級"))), 40 },
+        { FWowLocalizedStrings::Get().Global(TEXT("CLASS"), *FWowLocalizedStrings::CustomUi(TEXT("Class"), TEXT("职业"), TEXT("職業"))), 86 }
+    };
     float X = 20.f;
     for (const FColumn& Column : Columns)
     {
@@ -881,11 +939,12 @@ void SWowFriendsFrame::BuildGuild(SCanvas& Canvas)
         const bool bOnline = M.Status != 0;
         const FLinearColor Text = bOnline ? HighlightFontColor() : GrayFontColor();
         const FString Name = M.Name;
+        const FString OfflineWord = FWowLocalizedStrings::Get().Global(TEXT("FRIENDS_LIST_OFFLINE"), *FWowLocalizedStrings::CustomUi(TEXT("Offline"), TEXT("离线"), TEXT("離線")));
         TSharedRef<SWidget> Content = SNew(SBox).HeightOverride(16 * Scale)
             [
                 SNew(SHorizontalBox)
                 + SHorizontalBox::Slot().AutoWidth()[ SNew(SBox).WidthOverride(81 * Scale).Padding(FMargin(4 * Scale, 0, 0, 0)).VAlign(VAlign_Center)[ Label(M.Name, 12, bOnline ? ClassColor(M.Class) : GrayFontColor()) ] ]
-                + SHorizontalBox::Slot().AutoWidth()[ SNew(SBox).WidthOverride(93 * Scale).VAlign(VAlign_Center)[ Label(bOnline ? ZoneName(M.ZoneId) : TEXT("Offline"), 10, Text) ] ]
+                + SHorizontalBox::Slot().AutoWidth()[ SNew(SBox).WidthOverride(93 * Scale).VAlign(VAlign_Center)[ Label(bOnline ? ZoneName(M.ZoneId) : OfflineWord, 10, Text) ] ]
                 + SHorizontalBox::Slot().AutoWidth()[ SNew(SBox).WidthOverride(38 * Scale).VAlign(VAlign_Center)[ Label(FString::FromInt(M.Level), 10, Text, ETextJustify::Center) ] ]
                 + SHorizontalBox::Slot().AutoWidth()[ SNew(SBox).WidthOverride(84 * Scale).VAlign(VAlign_Center)[ Label(ClassName(M.Class), 10, Text) ] ]
             ];
@@ -902,21 +961,30 @@ void SWowFriendsFrame::BuildGuild(SCanvas& Canvas)
     // GuildListScrollFrame TOPRIGHT -67,-98, 296 x 237.
     PlaceScrolled(Canvas, 3, 21, 98, 296, 237, List, 323.f, 98.f, 237.f);
     if (!H.GuildMotd.IsEmpty())
-        Place(Canvas, 24, 350, 296, 40, SNew(STextBlock).Text(FText::FromString(TEXT("Message of the Day: ") + H.GuildMotd)).Font(Fnt(10))
+        Place(Canvas, 24, 350, 296, 40, SNew(STextBlock).Text(FText::FromString(
+            FWowLocalizedStrings::Get().Global(TEXT("GUILD_MOTD_LABEL"), *FWowLocalizedStrings::CustomUi(TEXT("Message of the Day: "), TEXT("今日信息: "), TEXT("今日訊息: "))) + H.GuildMotd)).Font(Fnt(10))
             .ColorAndOpacity(HighlightFontColor()).AutoWrapText(true).ShadowOffset(FVector2D(1, 1)));
     const float By = FrameH - 82 - 22;
-    Place(Canvas, 19, By, 120, 22, PanelButton(TEXT("Add Member"), 120, 22, [this]() { OpenPopup(EPopup::GuildInvite); }));
-    Place(Canvas, FrameW - 40 - 120, By, 120, 22, PanelButton(TEXT("Guild Window"), 120, 22, [this]() { if (OnOpenGuildWindow) OnOpenGuildWindow(); }));
+    Place(Canvas, 19, By, 120, 22, PanelButton(
+        FWowLocalizedStrings::Get().Global(TEXT("ADD_GUILDMEMBER"), *FWowLocalizedStrings::CustomUi(TEXT("Add Member"), TEXT("添加成员"), TEXT("新增成員"))),
+        120, 22, [this]() { OpenPopup(EPopup::GuildInvite); }));
+    Place(Canvas, FrameW - 40 - 120, By, 120, 22, PanelButton(
+        FWowLocalizedStrings::CustomUi(TEXT("Guild Window"), TEXT("公会窗口"), TEXT("公會視窗")),
+        120, 22, [this]() { if (OnOpenGuildWindow) OnOpenGuildWindow(); }));
 }
 
 void SWowFriendsFrame::BuildChat(SCanvas& Canvas)
 {
     const UWowConnectionManager* C = ConnectionManager.Get();
     const TArray<FString> Channels = C ? C->PacketHandler.JoinedChannels : TArray<FString>();
-    Place(Canvas, 24, 74, 300, 16, Label(TEXT("Channels"), 12, NormalFontColor()));
+    Place(Canvas, 24, 74, 300, 16, Label(
+        FWowLocalizedStrings::Get().Global(TEXT("CHANNELS"), *FWowLocalizedStrings::CustomUi(TEXT("Channels"), TEXT("频道"), TEXT("頻道"))),
+        12, NormalFontColor()));
     TSharedRef<SVerticalBox> List = SNew(SVerticalBox);
     if (Channels.IsEmpty())
-        List->AddSlot().AutoHeight().Padding(FMargin(10 * Scale, 4 * Scale, 0, 0))[ Label(TEXT("You are not in any channels."), 12, HighlightFontColor()) ];
+        List->AddSlot().AutoHeight().Padding(FMargin(10 * Scale, 4 * Scale, 0, 0))[ Label(
+            FWowLocalizedStrings::CustomUi(TEXT("You are not in any channels."), TEXT("你没有加入任何频道。"), TEXT("你沒有加入任何頻道。")),
+            12, HighlightFontColor()) ];
     for (int32 Index = 0; Index < Channels.Num(); ++Index)
     {
         const FString Text = FString::Printf(TEXT("%d. %s"), Index + 1, *Channels[Index]);
@@ -930,9 +998,12 @@ void SWowFriendsFrame::BuildChat(SCanvas& Canvas)
     PlaceScrolled(Canvas, 4, 21, 94, 296, 300, List);
     const FString Selected = Channels.IsValidIndex(SelectedChannel) ? Channels[SelectedChannel] : FString();
     const float By = FrameH - 82 - 22;
-    Place(Canvas, 19, By, 120, 22, PanelButton(TEXT("Join Channel"), 120, 22, [this]() { OpenPopup(EPopup::JoinChannel); }));
-    Place(Canvas, FrameW - 40 - 120, By, 120, 22, PanelButton(TEXT("Leave Channel"), 120, 22,
-        [this, Selected]() { LeaveChannel(Selected); SelectedChannel = INDEX_NONE; }, !Selected.IsEmpty()));
+    Place(Canvas, 19, By, 120, 22, PanelButton(
+        FWowLocalizedStrings::CustomUi(TEXT("Join Channel"), TEXT("加入频道"), TEXT("加入頻道")),
+        120, 22, [this]() { OpenPopup(EPopup::JoinChannel); }));
+    Place(Canvas, FrameW - 40 - 120, By, 120, 22, PanelButton(
+        FWowLocalizedStrings::CustomUi(TEXT("Leave Channel"), TEXT("离开频道"), TEXT("離開頻道")),
+        120, 22, [this, Selected]() { LeaveChannel(Selected); SelectedChannel = INDEX_NONE; }, !Selected.IsEmpty()));
 }
 
 void SWowFriendsFrame::BuildRaid(SCanvas& Canvas)
@@ -945,18 +1016,28 @@ void SWowFriendsFrame::BuildRaid(SCanvas& Canvas)
     {
         // RaidFrameNotInRaid: RAID_DESCRIPTION.
         Place(Canvas, 30, 90, 290, 120, SNew(STextBlock)
-            .Text(FText::FromString(TEXT("A raid is a group of more than five people. Raids are needed for some of the hardest dungeons. Party leaders can convert their party into a raid.")))
+            .Text(FText::FromString(FWowLocalizedStrings::Get().Global(TEXT("RAID_DESCRIPTION"),
+                *FWowLocalizedStrings::CustomUi(
+                    TEXT("A raid is a group of more than five people. Raids are needed for some of the hardest dungeons. Party leaders can convert their party into a raid."),
+                    TEXT("团队是超过五人的队伍。挑战最困难的副本需要组建团队。小队队长可以将队伍转化为团队。"),
+                    TEXT("團隊是超過五人的隊伍。挑戰最困難的副本需要組建團隊。小隊隊長可以將隊伍轉化為團隊。")))))
             .Font(Fnt(12)).ColorAndOpacity(NormalFontColor()).AutoWrapText(true).Justification(ETextJustify::Center).ShadowOffset(FVector2D(1, 1)));
         const bool bLeader = Group.Members.Num() > 0 && Group.LeaderGuid == Me;
-        Place(Canvas, (FrameW - 30 - 140) * .5f, 230, 140, 22, PanelButton(TEXT("Convert to Raid"), 140, 22,
-            [this]() { if (UWowConnectionManager* Conn = ConnectionManager.Get()) Conn->SendRawPacket(CMSG_GROUP_RAID_CONVERT, {}); }, bLeader));
+        Place(Canvas, (FrameW - 30 - 140) * .5f, 230, 140, 22, PanelButton(
+            FWowLocalizedStrings::Get().Global(TEXT("CONVERT_TO_RAID"), *FWowLocalizedStrings::CustomUi(TEXT("Convert to Raid"), TEXT("转化为团队"), TEXT("轉化為團隊"))),
+            140, 22, [this]() { if (UWowConnectionManager* Conn = ConnectionManager.Get()) Conn->SendRawPacket(CMSG_GROUP_RAID_CONVERT, {}); }, bLeader));
         return;
     }
     // Raid groups 1-8 in two columns (RaidGroup1..8).
     for (int32 Sub = 0; Sub < 8; ++Sub)
     {
         const float X = 24 + (Sub % 2) * 150, Y = 76 + (Sub / 2) * 84;
-        Place(Canvas, X, Y, 140, 14, Label(FString::Printf(TEXT("Group %d"), Sub + 1), 10, NormalFontColor()));
+        Place(Canvas, X, Y, 140, 14, Label(
+            FWowLocalizedStrings::CustomUi(
+                *FString::Printf(TEXT("Group %d"), Sub + 1),
+                *FString::Printf(TEXT("小队 %d"), Sub + 1),
+                *FString::Printf(TEXT("小隊 %d"), Sub + 1)),
+            10, NormalFontColor()));
         int32 Slot = 0;
         for (const FWowGroupMember& M : Group.Members)
         {
@@ -975,10 +1056,10 @@ void SWowFriendsFrame::BuildPopup(SCanvas& Canvas)
     FString Prompt;
     switch (Popup)
     {
-    case EPopup::AddFriend: Prompt = TEXT("Enter the name of the friend you wish to add:"); break;
-    case EPopup::AddIgnore: Prompt = TEXT("Enter the name of the player you wish to ignore:"); break;
-    case EPopup::JoinChannel: Prompt = TEXT("Enter the name of the channel you wish to join:"); break;
-    case EPopup::GuildInvite: Prompt = TEXT("Add who to your guild?"); break;
+    case EPopup::AddFriend: Prompt = FWowLocalizedStrings::Get().Global(TEXT("ADD_FRIEND_LABEL"), *FWowLocalizedStrings::CustomUi(TEXT("Enter the name of the friend you wish to add:"), TEXT("输入你想添加的好友姓名："), TEXT("輸入你想新增的好友名稱："))); break;
+    case EPopup::AddIgnore: Prompt = FWowLocalizedStrings::Get().Global(TEXT("ADD_IGNORE_LABEL"), *FWowLocalizedStrings::CustomUi(TEXT("Enter the name of the player you wish to ignore:"), TEXT("输入你想屏蔽的玩家姓名："), TEXT("輸入你想忽略的玩家名稱："))); break;
+    case EPopup::JoinChannel: Prompt = FWowLocalizedStrings::CustomUi(TEXT("Enter the name of the channel you wish to join:"), TEXT("输入你想加入的频道名称："), TEXT("輸入你想加入的頻道名稱：")); break;
+    case EPopup::GuildInvite: Prompt = FWowLocalizedStrings::Get().Global(TEXT("ADD_GUILDMEMBER_LABEL"), *FWowLocalizedStrings::CustomUi(TEXT("Add who to your guild?"), TEXT("输入你想邀请加入公会的玩家姓名："), TEXT("輸入你想邀請加入公會的玩家名稱："))); break;
     default: return;
     }
     const float W = 320, H = 118, X = (FrameW - 30 - W) * .5f, Y = 150;
@@ -1003,9 +1084,12 @@ void SWowFriendsFrame::BuildPopup(SCanvas& Canvas)
                     FSlateApplication::Get().SetAllUserFocusToGameViewport();
             })
         ]);
-    Place(Canvas, X + W * .5f - 128, Y + H - 34, 120, 22, PanelButton(TEXT("Accept"), 120, 22, [this]() { AcceptPopup(); }));
-    Place(Canvas, X + W * .5f + 8, Y + H - 34, 120, 22, PanelButton(TEXT("Cancel"), 120, 22,
-        [this]() { Popup = EPopup::None; FSlateApplication::Get().SetAllUserFocusToGameViewport(); Rebuild(); }));
+    Place(Canvas, X + W * .5f - 128, Y + H - 34, 120, 22, PanelButton(
+        FWowLocalizedStrings::Get().Global(TEXT("ACCEPT"), *FWowLocalizedStrings::CustomUi(TEXT("Accept"), TEXT("接受"), TEXT("接受"))),
+        120, 22, [this]() { AcceptPopup(); }));
+    Place(Canvas, X + W * .5f + 8, Y + H - 34, 120, 22, PanelButton(
+        FWowLocalizedStrings::Get().Global(TEXT("CANCEL"), *FWowLocalizedStrings::CustomUi(TEXT("Cancel"), TEXT("取消"), TEXT("取消"))),
+        120, 22, [this]() { Popup = EPopup::None; FSlateApplication::Get().SetAllUserFocusToGameViewport(); Rebuild(); }));
 }
 
 void SWowFriendsFrame::BuildContextMenu(SCanvas& Canvas)
@@ -1015,11 +1099,11 @@ void SWowFriendsFrame::BuildContextMenu(SCanvas& Canvas)
     TArray<FEntry> Entries;
     const FString Name = ContextName;
     const uint64 Guid = ContextGuid;
-    Entries.Add({TEXT("Whisper"), [this, Name]() { Whisper(Name); }});
-    Entries.Add({TEXT("Invite"), [this, Name]() { InvitePlayer(Name); }});
-    if (bContextFriend) Entries.Add({TEXT("Remove Friend"), [this, Guid]() { RemoveFriend(Guid); SelectedFriend = 0; }});
-    else Entries.Add({TEXT("Add Friend"), [this, Name]() { AddFriend(Name); }});
-    Entries.Add({TEXT("Cancel"), []() {}});
+    Entries.Add({FWowLocalizedStrings::Get().Global(TEXT("WHISPER"), *FWowLocalizedStrings::CustomUi(TEXT("Whisper"), TEXT("密语"), TEXT("密語"))), [this, Name]() { Whisper(Name); }});
+    Entries.Add({FWowLocalizedStrings::Get().Global(TEXT("PARTY_INVITE"), *FWowLocalizedStrings::CustomUi(TEXT("Invite"), TEXT("邀请"), TEXT("邀請"))), [this, Name]() { InvitePlayer(Name); }});
+    if (bContextFriend) Entries.Add({FWowLocalizedStrings::Get().Global(TEXT("REMOVE_FRIEND"), *FWowLocalizedStrings::CustomUi(TEXT("Remove Friend"), TEXT("删除好友"), TEXT("移除好友"))), [this, Guid]() { RemoveFriend(Guid); SelectedFriend = 0; }});
+    else Entries.Add({FWowLocalizedStrings::Get().Global(TEXT("ADD_FRIEND"), *FWowLocalizedStrings::CustomUi(TEXT("Add Friend"), TEXT("添加好友"), TEXT("新增好友"))), [this, Name]() { AddFriend(Name); }});
+    Entries.Add({FWowLocalizedStrings::Get().Global(TEXT("CANCEL"), *FWowLocalizedStrings::CustomUi(TEXT("Cancel"), TEXT("取消"), TEXT("取消"))), []() {}});
     const float W = 130, LineH = 16, H = 24 + LineH * (Entries.Num() + 1);
     const float X = FMath::Clamp(float(ContextPos.X), 0.f, FrameW - 30 - W), Y = FMath::Clamp(float(ContextPos.Y), 0.f, FrameH - 45 - H);
     Place(Canvas, X, Y, W, H, SNew(SWowTooltipFrame).Padding(0));

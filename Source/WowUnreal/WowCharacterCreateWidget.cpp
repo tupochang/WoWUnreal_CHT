@@ -1,4 +1,5 @@
 #include "WowCharacterCreateWidget.h"
+#include "WowLocalizedStrings.h"
 #include "WowCharacterAppearance.h"
 #include "WowNativeWidgetStyle.h"
 #include "UI/WowWotlkStyle.h"
@@ -622,12 +623,15 @@ void SWowCharacterCreateWidget::Construct(const FArguments& InArgs)
                             + SVerticalBox::Slot().FillHeight(1).VAlign(VAlign_Center)
                                 [SNew(STextBlock).Font(CcFriz(15)).ColorAndOpacity(FLinearColor::White).ShadowOffset(FVector2D(1, 1))
                                     .Justification(ETextJustify::Center).AutoWrapText(true)
-                                    .Text(FText::FromString(TEXT("Go back to character selection?\nYour choices are kept for next time.")))]
+                                    .Text(FText::FromString(FWowLocalizedStrings::CustomUi(
+                                        TEXT("Go back to character selection?\nYour choices are kept for next time."),
+                                        TEXT("返回角色选择界面？\n你当前的设置将被保留。"),
+                                        TEXT("返回角色選擇畫面？\n你目前的設定將會保留。"))))]
                             + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
                                 [SNew(SHorizontalBox)
                                 + SHorizontalBox::Slot().AutoWidth().Padding(4, 0)
                                     [SNew(SBox).WidthOverride(120).HeightOverride(30)
-                                        [GlueButton(Glue(TEXT("YES"), TEXT("Yes")), 12, [this]()
+                                        [GlueButton(FWowLocalizedStrings::Get().Glue(TEXT("YES"), TEXT("Yes")), 12, [this]()
                                         {
                                             bConfirmBack = false;
                                             SaveDraft();
@@ -635,7 +639,7 @@ void SWowCharacterCreateWidget::Construct(const FArguments& InArgs)
                                         })]]
                                 + SHorizontalBox::Slot().AutoWidth().Padding(4, 0)
                                     [SNew(SBox).WidthOverride(120).HeightOverride(30)
-                                        [GlueButton(Glue(TEXT("NO"), TEXT("No")), 12, [this]() { bConfirmBack = false; })]]]]]]]]]];
+                                        [GlueButton(FWowLocalizedStrings::Get().Glue(TEXT("NO"), TEXT("No")), 12, [this]() { bConfirmBack = false; })]]]]]]]]]];
     RestoreDraft();
     EnsureValidClassForRace();
     NormalizeAppearance();

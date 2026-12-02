@@ -623,7 +623,12 @@ void SWowLoginWidget::InitializeArtwork(FMpqManager* Mpq)
 TSharedRef<SWidget> SWowLoginWidget::BuildExpansionTabs()
 {
     auto Tabs=SNew(SHorizontalBox);
-    const TCHAR* Names[]={TEXT("Auto"),TEXT("Vanilla"),TEXT("Burning Crusade"),TEXT("Wrath")};
+    const FString Names[]={
+        FWowLocalizedStrings::CustomUi(TEXT("Auto"), TEXT("自动"), TEXT("自動")),
+        FWowLocalizedStrings::CustomUi(TEXT("Vanilla"), TEXT("经典旧世"), TEXT("經典版")),
+        FWowLocalizedStrings::CustomUi(TEXT("Burning Crusade"), TEXT("燃烧的远征"), TEXT("燃燒的遠征")),
+        FWowLocalizedStrings::CustomUi(TEXT("Wrath"), TEXT("巫妖王之怒"), TEXT("巫妖王之怒"))
+    };
     for(int32 Choice=-1;Choice<3;++Choice)
         Tabs->AddSlot().FillWidth(Choice==1?1.6f:1.f).Padding(2)
         [SNew(SButton).ButtonStyle(&LoginButtonStyle).HAlign(HAlign_Center).VAlign(VAlign_Center)
@@ -639,7 +644,8 @@ TSharedRef<SWidget> SWowLoginWidget::BuildExpansionTabs()
                 .ColorAndOpacity_Lambda([this,Choice]{return SavedTheme==Choice?FLinearColor::White:FLinearColor(1.f,.82f,0.f);})]];
     return SNew(SVerticalBox)
         +SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
-            [SNew(STextBlock).Text(FText::FromString(TEXT("Game version / background"))).Font_Lambda([this]{return LoginFont(11);})]
+            [SNew(STextBlock).Text(FText::FromString(FWowLocalizedStrings::CustomUi(
+                TEXT("Game version / background"), TEXT("游戏版本 / 登录背景"), TEXT("遊戲版本 / 登入背景")))).Font_Lambda([this]{return LoginFont(11);})]
         +SVerticalBox::Slot().FillHeight(1)[Tabs];
 }
 

@@ -792,7 +792,7 @@ TSharedRef<SWidget> SWowQuestLog::CreateBottomBar()
         [ PanelButton(FText::FromString(Loc.Global(TEXT("SHARE_QUEST_ABBREV"), TEXT("Share"))), 94, 21, FOnClicked::CreateSP(this, &SWowQuestLog::OnShareClicked), bHasQuest) ]
         + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 3 * Scale, 0)
         [ PanelButton(FText::FromString(bTracked
-            ? Loc.Global(TEXT("UNTRACK_QUEST"), TEXT("Untrack"))
+            ? FWowLocalizedStrings::CustomUi(TEXT("Untrack"), TEXT("取消追踪"), TEXT("取消追蹤"))
             : Loc.Global(TEXT("TRACK_QUEST_ABBREV"), TEXT("Track"))), 100, 21,
             FOnClicked::CreateSP(this, &SWowQuestLog::OnTrackClicked), bHasQuest) ];
 }

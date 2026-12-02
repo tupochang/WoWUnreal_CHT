@@ -4235,7 +4235,10 @@ void FWowFrameManager::CreateLayerContent(UCanvasPanel* Container, const FWowFra
 		for (const FWowTextureElement& Tex : Layer.Textures)
 		{
 			const bool bRuntimeEquipmentManagerOverlay =
-				Tex.File.Contains(TEXT("UI-GearManager-LeaveItem-Transparent"), ESearchCase::IgnoreCase);
+				Tex.File.Contains(TEXT("UI-GearManager-LeaveItem-Transparent"), ESearchCase::IgnoreCase)
+				|| Tex.File.Contains(TEXT("VoiceChat-Speaker"), ESearchCase::IgnoreCase)
+				|| Tex.File.Contains(TEXT("VoiceChat-On"), ESearchCase::IgnoreCase)
+				|| Tex.File.Contains(TEXT("VoiceChat-Muted"), ESearchCase::IgnoreCase);
 			UImage* ImgWidget = NewObject<UImage>(Outer);
 			// Start with transparent brush — prevents default UE white/grey square
 			// from showing before the BLP texture is loaded (or for empty textures).
@@ -5516,6 +5519,15 @@ UTexture2D* FWowFrameManager::LoadUITexture(const FString& TexturePath)
 	{
 		return nullptr;
 	}
+	// Voice chat is unsupported (IsVoiceChatEnabled() == 0); prevent unanchored FrameXML
+	// speaker frames (e.g. VoiceChatTalkersSpeaker, PlayerSpeakerFrame) from drawing a
+	// stray speaker icon at screen center even if Lua later calls Show().
+	if (TexturePath.Contains(TEXT("VoiceChat-Speaker"), ESearchCase::IgnoreCase)
+		|| TexturePath.Contains(TEXT("VoiceChat-On"), ESearchCase::IgnoreCase)
+		|| TexturePath.Contains(TEXT("VoiceChat-Muted"), ESearchCase::IgnoreCase))
+	{
+		return nullptr;
+	}
 
 	// Check cache first
 	if (TWeakObjectPtr<UTexture2D>* CachedPtr = TextureCache.Find(TexturePath))
@@ -5648,8 +5660,9 @@ void FWowFrameManager::UpdateCharacterSheet(const FWowPlayerEntity& Player, cons
 	// PlayerTitleFrame is the title selector, not the character-name field.
 	// Keep a neutral entry until title data is supplied by the connected realm.
 	SetFrameText(TEXT("PlayerTitleFrame"), TEXT("No Title"), ETextJustify::Center);
-	const FString LevelRaceClass = FString::Printf(
-		TEXT("Level %d %s %s"), Player.GetLevel(), *RaceName, *ClassName);
+	const FString LevelRaceClass = FWowLocalizedStrings::Get().FormatGlobal(
+		TEXT("PLAYER_LEVEL"), TEXT("Level %d %s %s"),
+		{ FString::FromInt(Player.GetLevel()), RaceName, ClassName });
 	if (UTextBlock* SharedHeader = GetPrimaryTextWidget(FindFrame(TEXT("CharacterNameFrame"))))
 	{
 		SharedHeader->SetText(FText::GetEmpty());
@@ -5813,41 +5826,62 @@ void FWowFrameManager::UpdateCharacterSheet(const FWowPlayerEntity& Player, cons
 		const TCHAR* Label;
 		int32 Value;
 	};
-	static const TCHAR* CharacterRightPageNames[] = {
-		TEXT("Base Stats"), TEXT("Melee"), TEXT("Ranged"), TEXT("Spell"), TEXT("Defense")
+	const FWowLocalizedStrings& Loc = FWowLocalizedStrings::Get();
+	const TArray<FString> CharacterRightPageNames = {
+		Loc.Global(TEXT("PLAYERSTAT_BASE_STATS"), TEXT("Base Stats")),
+		Loc.Global(TEXT("PLAYERSTAT_MELEE_COMBAT"), TEXT("Melee")),
+		Loc.Global(TEXT("PLAYERSTAT_RANGED_COMBAT"), TEXT("Ranged")),
+		Loc.Global(TEXT("PLAYERSTAT_SPELL_COMBAT"), TEXT("Spell")),
+		Loc.Global(TEXT("PLAYERSTAT_DEFENSES"), TEXT("Defense"))
 	};
 	CharacterRightStatPage = FMath::Clamp(
-		CharacterRightStatPage, 0, UE_ARRAY_COUNT(CharacterRightPageNames) - 1);
+		CharacterRightStatPage, 0, CharacterRightPageNames.Num() - 1);
 	CharacterLeftStatPage = FMath::Clamp(
-		CharacterLeftStatPage, 0, UE_ARRAY_COUNT(CharacterRightPageNames) - 1);
+		CharacterLeftStatPage, 0, CharacterRightPageNames.Num() - 1);
 	// Page 0 is Base Stats; both columns pick any page (the arrays are shared by both sides).
 	CharacterRightStatLabels[0] = {
-		TEXT("Strength"), TEXT("Agility"), TEXT("Stamina"),
-		TEXT("Intellect"), TEXT("Spirit"), TEXT("Armor")
+		Loc.Global(TEXT("SPELL_STAT1_NAME"), TEXT("Strength")),
+		Loc.Global(TEXT("SPELL_STAT2_NAME"), TEXT("Agility")),
+		Loc.Global(TEXT("SPELL_STAT3_NAME"), TEXT("Stamina")),
+		Loc.Global(TEXT("SPELL_STAT4_NAME"), TEXT("Intellect")),
+		Loc.Global(TEXT("SPELL_STAT5_NAME"), TEXT("Spirit")),
+		Loc.Global(TEXT("ARMOR"), TEXT("Armor"))
 	};
 	CharacterRightStatValues[0] = {
 		Player.GetStrength(), Player.GetAgility(), Player.GetStamina(),
 		Player.GetIntellect(), Player.GetSpirit(), Player.GetArmor()
 	};
 	CharacterRightStatLabels[1] = {
-		TEXT("Attack Power"), TEXT("Weapon Skill"), TEXT("Hit Rating"),
-		TEXT("Crit Rating"), TEXT("Haste Rating"), TEXT("Expertise")
+		Loc.Global(TEXT("ATTACK_POWER_TOOLTIP"), TEXT("Attack Power")),
+		FWowLocalizedStrings::CustomUi(TEXT("Weapon Skill"), TEXT("武器技能"), TEXT("武器技能")),
+		Loc.Global(TEXT("COMBAT_RATING_NAME6"), TEXT("Hit Rating")),
+		Loc.Global(TEXT("MELEE_CRIT_CHANCE"), TEXT("Crit Rating")),
+		FWowLocalizedStrings::CustomUi(TEXT("Haste Rating"), TEXT("急速等级"), TEXT("加速等級")),
+		Loc.Global(TEXT("STAT_EXPERTISE"), TEXT("Expertise"))
 	};
 	CharacterRightStatValues[1] = {
 		Player.GetAttackPower(), Player.GetCombatRating(0), Player.GetCombatRating(5),
 		Player.GetCombatRating(8), Player.GetCombatRating(17), Player.GetCombatRating(24)
 	};
 	CharacterRightStatLabels[2] = {
-		TEXT("Ranged Power"), TEXT("Weapon Skill"), TEXT("Hit Rating"),
-		TEXT("Crit Rating"), TEXT("Haste Rating"), TEXT("Ammo Bonus")
+		Loc.Global(TEXT("RANGED_ATTACK_POWER"), TEXT("Ranged Power")),
+		FWowLocalizedStrings::CustomUi(TEXT("Weapon Skill"), TEXT("武器技能"), TEXT("武器技能")),
+		Loc.Global(TEXT("COMBAT_RATING_NAME7"), TEXT("Hit Rating")),
+		Loc.Global(TEXT("RANGED_CRIT_CHANCE"), TEXT("Crit Rating")),
+		FWowLocalizedStrings::CustomUi(TEXT("Haste Rating"), TEXT("急速等级"), TEXT("加速等級")),
+		FWowLocalizedStrings::CustomUi(TEXT("Ammo Bonus"), TEXT("弹药加成"), TEXT("彈藥加成"))
 	};
 	CharacterRightStatValues[2] = {
 		Player.GetRangedAttackPower(), Player.GetCombatRating(0), Player.GetCombatRating(6),
 		Player.GetCombatRating(9), Player.GetCombatRating(18), 0
 	};
 	CharacterRightStatLabels[3] = {
-		TEXT("Spell Power"), TEXT("Healing"), TEXT("Hit Rating"),
-		TEXT("Crit Rating"), TEXT("Haste Rating"), TEXT("Mana Regen")
+		Loc.Global(TEXT("STAT_SPELLPOWER"), TEXT("Spell Power")),
+		Loc.Global(TEXT("BONUS_HEALING"), TEXT("Healing")),
+		Loc.Global(TEXT("COMBAT_RATING_NAME8"), TEXT("Hit Rating")),
+		Loc.Global(TEXT("SPELL_CRIT_CHANCE"), TEXT("Crit Rating")),
+		FWowLocalizedStrings::CustomUi(TEXT("Haste Rating"), TEXT("急速等级"), TEXT("加速等級")),
+		Loc.Global(TEXT("MANA_REGEN"), TEXT("Mana Regen"))
 	};
 	CharacterRightStatValues[3] = {
 		Player.GetIntellect(), Player.GetIntellect() + Player.GetSpirit() / 2,
@@ -5855,8 +5889,12 @@ void FWowFrameManager::UpdateCharacterSheet(const FWowPlayerEntity& Player, cons
 		Player.GetSpirit() / 4 + Player.GetLevel() / 2
 	};
 	CharacterRightStatLabels[4] = {
-		TEXT("Armor"), TEXT("Defense Rating"), TEXT("Dodge Rating"),
-		TEXT("Parry Rating"), TEXT("Block Rating"), TEXT("Resilience")
+		Loc.Global(TEXT("ARMOR"), TEXT("Armor")),
+		Loc.Global(TEXT("DEFENSE"), TEXT("Defense Rating")),
+		Loc.Global(TEXT("DODGE"), TEXT("Dodge Rating")),
+		Loc.Global(TEXT("PARRY"), TEXT("Parry Rating")),
+		Loc.Global(TEXT("BLOCK"), TEXT("Block Rating")),
+		Loc.Global(TEXT("RESILIENCE"), TEXT("Resilience"))
 	};
 	CharacterRightStatValues[4] = {
 		Player.GetArmor(), Player.GetCombatRating(1), Player.GetCombatRating(2),
@@ -6736,7 +6774,12 @@ void FWowFrameManager::EnsureNativeCharacterSheetTabs()
 	// PanelTemplates_TabResize() in Lua to expand the three texture slices around
 	// the localized caption. Complete that stock layout step here instead of
 	// replacing the original 3.3.5 artwork.
-	static const TCHAR* TabLabels[] = {TEXT("Character"), TEXT("Reputation"), TEXT("Skills")};
+	const FWowLocalizedStrings& LocTabs = FWowLocalizedStrings::Get();
+	const FString TabLabels[] = {
+		LocTabs.Global(TEXT("CHARACTER"), TEXT("Character")),
+		LocTabs.Global(TEXT("REPUTATION"), TEXT("Reputation")),
+		LocTabs.Global(TEXT("SKILLS"), TEXT("Skills"))
+	};
 	static const float TabWidths[] = {104.0f, 112.0f, 82.0f};
 	const float LocalTabY = CharacterRect.H - 83.0f;
 	float LocalX = 10.0f;
@@ -7079,8 +7122,13 @@ void FWowFrameManager::EnsureNativeCharacterStatControls()
 	}
 
 	// Stefan 11.10: the left and right stat panels get the same dropdown with the same five pages.
-	static const TCHAR* PageNames[] = {
-		TEXT("Base Stats"), TEXT("Melee"), TEXT("Ranged"), TEXT("Spell"), TEXT("Defense")
+	const FWowLocalizedStrings& LocPages = FWowLocalizedStrings::Get();
+	const FString PageNames[] = {
+		LocPages.Global(TEXT("PLAYERSTAT_BASE_STATS"), TEXT("Base Stats")),
+		LocPages.Global(TEXT("PLAYERSTAT_MELEE_COMBAT"), TEXT("Melee")),
+		LocPages.Global(TEXT("PLAYERSTAT_RANGED_COMBAT"), TEXT("Ranged")),
+		LocPages.Global(TEXT("PLAYERSTAT_SPELL_COMBAT"), TEXT("Spell")),
+		LocPages.Global(TEXT("PLAYERSTAT_DEFENSES"), TEXT("Defense"))
 	};
 	for (const TCHAR* Side : {TEXT("Left"), TEXT("Right")})
 	{
@@ -7140,7 +7188,7 @@ void FWowFrameManager::EnsureNativeCharacterStatControls()
 			ButtonDef.Height = 22.0f;
 			ButtonDef.Strata = EWowFrameStrata::DIALOG;
 			ButtonDef.FrameLevel = 149;
-			ButtonDef.ButtonText = bLeftSide ? TEXT("Base Stats") : TEXT("Melee");
+			ButtonDef.ButtonText = bLeftSide ? PageNames[0] : PageNames[1];
 			CreateFrame(ButtonDef);
 		}
 		const int64 NativeDropDownHandle = FindFrame(NativeDropDownName);
@@ -7350,8 +7398,13 @@ void FWowFrameManager::RefreshNativeCharacterStatControls()
 		return;
 	}
 
-	static const TCHAR* PageNames[] = {
-		TEXT("Base Stats"), TEXT("Melee"), TEXT("Ranged"), TEXT("Spell"), TEXT("Defense")
+	const FWowLocalizedStrings& LocPages = FWowLocalizedStrings::Get();
+	const FString PageNames[] = {
+		LocPages.Global(TEXT("PLAYERSTAT_BASE_STATS"), TEXT("Base Stats")),
+		LocPages.Global(TEXT("PLAYERSTAT_MELEE_COMBAT"), TEXT("Melee")),
+		LocPages.Global(TEXT("PLAYERSTAT_RANGED_COMBAT"), TEXT("Ranged")),
+		LocPages.Global(TEXT("PLAYERSTAT_SPELL_COMBAT"), TEXT("Spell")),
+		LocPages.Global(TEXT("PLAYERSTAT_DEFENSES"), TEXT("Defense"))
 	};
 	CharacterLeftStatPage = FMath::Clamp(CharacterLeftStatPage, 0, UE_ARRAY_COUNT(PageNames) - 1);
 	CharacterRightStatPage = FMath::Clamp(CharacterRightStatPage, 0, UE_ARRAY_COUNT(PageNames) - 1);
@@ -7387,7 +7440,7 @@ void FWowFrameManager::RefreshNativeCharacterStatControls()
 			if (UTextBlock* Label = GetPrimaryTextWidget(RowHandle))
 			{
 				Label->SetText(FText::FromString(FString::Printf(TEXT("%s%s"),
-					PageIndex == Page ? TEXT(">  ") : TEXT("   "), PageNames[PageIndex])));
+					PageIndex == Page ? TEXT(">  ") : TEXT("   "), *PageNames[PageIndex])));
 				Label->SetColorAndOpacity(FSlateColor(PageIndex == Page
 					? WowColor::FromWow(1.0f, 0.82f, 0.0f, 1.0f) : FLinearColor::White));
 			}
