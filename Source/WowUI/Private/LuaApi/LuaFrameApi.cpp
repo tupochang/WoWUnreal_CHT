@@ -2982,8 +2982,19 @@ static int LF_TextureSetTexture(lua_State* L)
 								}
 								else
 								{
-									// Use texture natural size as default
-									ImgSlot->SetSize(FVector2D(Texture->GetSizeX() * UIScale, Texture->GetSizeY() * UIScale));
+									// Clamp fallback dynamic texture to parent bounds when parent has explicit dimensions
+									// smaller than the raw texture (e.g., 64x64 item icon inside a 37x37 slot).
+									float NatW = static_cast<float>(Texture->GetSizeX());
+									float NatH = static_cast<float>(Texture->GetSizeY());
+									if (const FWowFrameDef* ParentDef = Ctx->FrameManager->GetFrameDef(ParentHandle))
+									{
+										if (ParentDef->Width > 0.f && ParentDef->Height > 0.f)
+										{
+											NatW = FMath::Min(NatW, ParentDef->Width);
+											NatH = FMath::Min(NatH, ParentDef->Height);
+										}
+									}
+									ImgSlot->SetSize(FVector2D(NatW * UIScale, NatH * UIScale));
 								}
 
 								// Apply stored position

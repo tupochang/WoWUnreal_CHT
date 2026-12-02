@@ -942,8 +942,14 @@ static TArray<TPair<TWeakObjectPtr<UStaticMeshComponent>, TWeakObjectPtr<USkelet
 void ApplySheathedWeaponTransform(UStaticMeshComponent* Equipment, USkeletalMeshComponent* CharacterMesh)
 {
     FWowEquipmentManager::ApplySheathedTransform(Equipment, CharacterMesh);
+    const bool bBulkyBack = CharacterMesh && (CharacterMesh->ComponentHasTag(TEXT("WowBackSheathTauren"))
+        || CharacterMesh->ComponentHasTag(TEXT("WowBackSheathBulky")));
+    const bool bBulkyStaff = bBulkyBack && Equipment && (Equipment->ComponentHasTag(TEXT("WowStaffWeapon"))
+        || Equipment->ComponentHasTag(TEXT("WowSheathPolearm"))
+        || Equipment->ComponentHasTag(TEXT("WowSheathFishingPole")));
     if (Equipment && CharacterMesh && (Equipment->ComponentHasTag(TEXT("WowSheathTwoHandAxe"))
-        || Equipment->ComponentHasTag(TEXT("WowSheathTwoHandSword"))) // r716: swords follow the back too
+        || Equipment->ComponentHasTag(TEXT("WowSheathTwoHandSword")) // r716: swords follow the back too
+        || bBulkyStaff)
         && !GWowSheathFollowers.ContainsByPredicate([Equipment](const auto& P) { return P.Key.Get() == Equipment; }))
         GWowSheathFollowers.Emplace(Equipment, CharacterMesh);
 }
@@ -956,7 +962,9 @@ static void UpdateSheathFollowers()
         USkeletalMeshComponent* Mesh = GWowSheathFollowers[I].Value.Get();
         if (!Equipment || !Mesh) { GWowSheathFollowers.RemoveAtSwap(I); continue; }
         // Only while it hangs on a back socket of that body (drawn weapons are in the hand).
-        if (Equipment->GetAttachParent() != Mesh || !Equipment->GetAttachSocketName().ToString().StartsWith(TEXT("WowSheath"))
+        const FString SocketName = Equipment->GetAttachSocketName().ToString();
+        if (Equipment->GetAttachParent() != Mesh
+            || (!SocketName.StartsWith(TEXT("WowSheath")) && !SocketName.StartsWith(TEXT("WowStaffBack")))
             || !Equipment->IsVisible()) continue;
         FWowEquipmentManager::ApplySheathedTransform(Equipment, Mesh);
     }
@@ -7611,7 +7619,6 @@ bool AWowGameplayController::HandleUiMouseRelease(const FString& Button, int64& 
 	const int64 ReleasedFrameHandle = PressedFrameHandle;
 	PressedFrameHandle = -1;
 
-	FrameManager->DispatchMouseUp(ReleasedFrameHandle, Button);
 	auto ResolveAncestorNamed = [FrameManager](int64 Handle, const TCHAR* TargetName) -> int64
 	{
 		int32 Guard = 0;
@@ -7625,6 +7632,18 @@ bool AWowGameplayController::HandleUiMouseRelease(const FString& Button, int64& 
 		}
 		return -1;
 	};
+	const bool bNativeMicroOrMapRelease = Button.Equals(TEXT("LeftButton"), ESearchCase::IgnoreCase) && (
+		ResolveAncestorNamed(ReleasedFrameHandle, TEXT("CharacterMicroButton")) >= 0 ||
+		ResolveAncestorNamed(ReleasedFrameHandle, TEXT("AchievementMicroButton")) >= 0 ||
+		ResolveAncestorNamed(ReleasedFrameHandle, TEXT("CharacterFrameCloseButton")) >= 0 ||
+		ResolveAncestorNamed(ReleasedFrameHandle, TEXT("MiniMapWorldMapButton")) >= 0 ||
+		ResolveAncestorNamed(ReleasedFrameHandle, TEXT("MinimapZoneTextButton")) >= 0);
+	// Match HandleUiMousePress: skip Lua OnMouseUp on natively-handled micro/close/map buttons so
+	// CharacterMicroButton's OnMouseUp (ToggleCharacter) does not double-toggle against OnCharacterKey().
+	if (!bNativeMicroOrMapRelease)
+	{
+		FrameManager->DispatchMouseUp(ReleasedFrameHandle, Button);
+	}
 	int64 HoveredFrameHandle = GetUiFrameUnderCursor();
 	// r251 (Stefan 12.10, VR: bag items and action buttons did nothing when clicked with the
 	// mouse): in the headset no frame is found under the pointer, so the release never matched
@@ -16821,10 +16840,25 @@ void AWowGameplayController::OnCharacterKey()
 		{
 			CharacterSheetPreview->SetPreviewActive(true);
 		}
+		// Fire CharacterFrame's Lua OnShow so addons hooking it (e.g. MerInspect's stat summary)
+		// open together with CharacterFrame on the very first click/C press.
+		if (FWowEventSystem* CharEvents = UIManager->GetEventSystem())
+		{
+			CharEvents->RunFrameScript(CharacterFrame, TEXT("OnShow"));
+		}
 	}
-	else if (CharacterSheetPreview)
+	else
 	{
-		CharacterSheetPreview->SetPreviewActive(false);
+		if (CharacterSheetPreview)
+		{
+			CharacterSheetPreview->SetPreviewActive(false);
+		}
+		// Fire CharacterFrame's Lua OnHide so hooked addon panels (e.g. MerInspectSelfFrame)
+		// close together with CharacterFrame instead of remaining orphaned on screen.
+		if (FWowEventSystem* CharEvents = UIManager->GetEventSystem())
+		{
+			CharEvents->RunFrameScript(CharacterFrame, TEXT("OnHide"));
+		}
 	}
 }
 
@@ -16914,13 +16948,50 @@ local ok, err = pcall(function()
     if AchievementFrame and not AchievementFrame.numTabs and PanelTemplates_SetNumTabs then
         PanelTemplates_SetNumTabs(AchievementFrame, 2)
     end
-    if AchievementFrameCategoriesContainer and not AchievementFrameCategoriesContainer.buttons and AchievementFrameCategories_OnLoad then
-        pcall(AchievementFrameCategories_OnLoad, AchievementFrameCategories)
+    if AchievementFrameCategoriesContainer and not AchievementFrameCategoriesContainer.buttons then
+        if AchievementFrameCategories_OnLoad then pcall(AchievementFrameCategories_OnLoad, AchievementFrameCategories) end
+        if AchievementFrameCategories_OnEvent then pcall(AchievementFrameCategories_OnEvent, AchievementFrameCategories, "ADDON_LOADED", "Blizzard_AchievementUI") end
+        if not AchievementFrameCategoriesContainer.buttons and HybridScrollFrame_CreateButtons then
+            pcall(HybridScrollFrame_CreateButtons, AchievementFrameCategoriesContainer, "AchievementCategoryTemplate", 7, -5, "TOPLEFT", "TOPLEFT", 0, -3)
+        end
     end
     if AchievementFrameAchievementsContainer and not AchievementFrameAchievementsContainer.buttons and AchievementFrameAchievements_OnLoad then
         pcall(AchievementFrameAchievements_OnLoad, AchievementFrameAchievements)
     end
+    if AchievementFrameStatsContainer and not AchievementFrameStatsContainer.buttons then
+        if AchievementFrameStats_OnLoad then pcall(AchievementFrameStats_OnLoad, AchievementFrameStats) end
+        if not AchievementFrameStatsContainer.buttons and HybridScrollFrame_CreateButtons then
+            pcall(HybridScrollFrame_CreateButtons, AchievementFrameStatsContainer, "AchievementStatTemplate", 2, -2)
+        end
+    end
+    if AchievementFrame and not AchievementFrame.__wowDragSetup then
+        AchievementFrame.__wowDragSetup = true
+        pcall(function()
+            AchievementFrame:SetMovable(true)
+            AchievementFrame:SetClampedToScreen(true)
+            AchievementFrame:EnableMouse(true)
+            AchievementFrame:RegisterForDrag("LeftButton")
+            AchievementFrame:SetScript("OnDragStart", function(self) self:StartMoving() end)
+            AchievementFrame:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
+            if AchievementFrameHeader then
+                AchievementFrameHeader:EnableMouse(true)
+                AchievementFrameHeader:RegisterForDrag("LeftButton")
+                AchievementFrameHeader:SetScript("OnDragStart", function() AchievementFrame:StartMoving() end)
+                AchievementFrameHeader:SetScript("OnDragStop", function() AchievementFrame:StopMovingOrSizing() end)
+            end
+        end)
+    end
     AchievementFrame_ToggleAchievementFrame()
+    if AchievementFrame and AchievementFrame:IsShown() and AchievementFrameCategoriesContainer then
+        local baseLvl = (AchievementFrameCategories and AchievementFrameCategories:GetFrameLevel()) or 1
+        AchievementFrameCategoriesContainer:SetFrameLevel(baseLvl + 3)
+        local sc = AchievementFrameCategoriesContainer:GetScrollChild()
+        if sc then
+            sc:Show()
+            sc:SetFrameLevel(baseLvl + 4)
+        end
+        if AchievementFrameCategories_Update then pcall(AchievementFrameCategories_Update) end
+    end
 end)
 if not ok then
     __WowAchievementLoad = tostring(err)

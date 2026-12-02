@@ -11,6 +11,7 @@
 #include "WowEventSystem.h"
 #include "WowClientPreferences.h"
 #include "WowEntityManager.h"
+#include "WowLocalizedStrings.h"
 #include "Widgets/SCanvas.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/Layout/SBox.h"
@@ -428,7 +429,7 @@ void SWowVendorWindow::PlaceItem(SCanvas& Canvas, float X, float Y, uint32 Entry
     if (!Entry) return;
 
     // Item name (GameFontNormalSmall, wraps in 100x30) and price (SmallMoneyFrame).
-    PlaceText(Canvas, X + 46, bBuyback ? Y - 6 : Y - 3, bBuyback ? 90 : 100, 30, Name, NameColor, 10, HAlign_Left, false, true);
+    PlaceText(Canvas, X + 46, bBuyback ? Y - 6 : Y - 3, bBuyback ? 90 : 100, 30, Name, NameColor, 12, HAlign_Left, false, true);
     if (Price) PlaceMoney(Canvas, bBuyback ? X + 42 : X + 44, bBuyback ? Y + 23 : Y + 32, Price, false);
 
     // ItemButtonTemplate: icon, UI-Quickslot2 frame, count bottom-right, stock top-left.
@@ -465,11 +466,11 @@ void SWowVendorWindow::PlaceCheckBox(SCanvas& Canvas, float X, float Y, const FS
     const bool bChecked = FWowClientPreferences::GetWorldOption(Option);
     PlaceImage(Canvas, X, Y, 20, 20, Brush(TEXT("Interface\\Buttons\\UI-CheckBox-Up")));
     if (bChecked) PlaceImage(Canvas, X, Y, 20, 20, Brush(TEXT("Interface\\Buttons\\UI-CheckBox-Check")));
-    PlaceText(Canvas, X + 20, Y + 4, 140, 12, Label, NormalFontColor, 10, HAlign_Left);
+    PlaceText(Canvas, X + 20, Y + 3, 140, 14, Label, NormalFontColor, 11, HAlign_Left);
     TSharedRef<TWeakPtr<SBorder>> Holder = MakeShared<TWeakPtr<SBorder>>();
     TSharedPtr<SBorder> Hit;
     SWowVendorWindow* Self = const_cast<SWowVendorWindow*>(this);
-    Place(Canvas, X, Y, 20 + TextWidth(Label, Font(10)) / Scale + 4, 20, SAssignNew(Hit, SBorder)
+    Place(Canvas, X, Y, 20 + TextWidth(Label, Font(11)) / Scale + 4, 20, SAssignNew(Hit, SBorder)
         .BorderImage(FCoreStyle::Get().GetBrush("NoBorder")).Padding(0).HAlign(HAlign_Left)
         .OnMouseButtonDown_Lambda([Self, Option](const FGeometry&, const FPointerEvent& Event)
         {
@@ -565,23 +566,26 @@ TSharedRef<SWidget> SWowVendorWindow::BuildFrame()
     }
 
     // Title: NPC name, or "Buyback".
-    FString Title = TEXT("Buyback");
+    const FWowLocalizedStrings& Loc = FWowLocalizedStrings::Get();
+    const FString MerchantLabel = Loc.Global(TEXT("MERCHANT"), *FWowLocalizedStrings::CustomUi(TEXT("Merchant"), TEXT("商人"), TEXT("商人")));
+    const FString BuybackLabel = Loc.Global(TEXT("BUYBACK"), *FWowLocalizedStrings::CustomUi(TEXT("Buyback"), TEXT("回购"), TEXT("購回")));
+    FString Title = BuybackLabel;
     if (!bBuybackTab)
     {
-        Title = TEXT("Merchant");
+        Title = MerchantLabel;
         if (C)
             if (const FWowEntity* Entity = C->PacketHandler.EntityManager.Find(CurrentVendorGuid))
                 if (const FString* Cached = C->PacketHandler.CreatureNameCache.Find(Entity->Entry)) Title = *Cached;
     }
     // MerchantNameText: GameFontNormal, TOP of the frame centred, 17 down (inside the title bar).
-    PlaceText(*Canvas, 72, 17, 240, 14, Title, NormalFontColor, 12, HAlign_Center);
+    PlaceText(*Canvas, 72, 16, 240, 16, Title, NormalFontColor, 14, HAlign_Center);
 
     // Grey-item selling and repair automation (not in the original frame; uses its free
     // strip between the title and the item grid).
     if (!bBuybackTab)
     {
-        PlaceCheckBox(*Canvas, 74, 38, TEXT("Auto-sell grey items"), TEXT("autosellgrey"));
-        if (CanRepair()) PlaceCheckBox(*Canvas, 214, 38, TEXT("Auto-repair"), TEXT("autorepair"));
+        PlaceCheckBox(*Canvas, 74, 38, FWowLocalizedStrings::CustomUi(TEXT("Auto-sell grey items"), TEXT("自动出售灰色物品"), TEXT("自動出售灰色物品")), TEXT("autosellgrey"));
+        if (CanRepair()) PlaceCheckBox(*Canvas, 214, 38, FWowLocalizedStrings::CustomUi(TEXT("Auto-repair"), TEXT("自动修理"), TEXT("自動修理")), TEXT("autorepair"));
         // UIPanelButtonTemplate.
         bool bHasGrey = false;
         ForEachBagItem([&](uint64 Guid, const FWowItemEntity& Item)
@@ -603,11 +607,11 @@ TSharedRef<SWidget> SWowVendorWindow::BuildFrame()
                 .IsEnabled(bHasGrey).ContentPadding(0).HAlign(HAlign_Center).VAlign(VAlign_Center)
                 .OnClicked_Lambda([this]() { SellGreyItems(); Rebuild(); return FReply::Handled(); })
                 [
-                    SNew(STextBlock).Text(FText::FromString(TEXT("Sell Grey Items"))).Font(Font(10))
+                    SNew(STextBlock).Text(FText::FromString(FWowLocalizedStrings::CustomUi(TEXT("Sell Grey Items"), TEXT("出售灰色物品"), TEXT("出售灰色物品")))).Font(Font(11))
                     .ColorAndOpacity(bHasGrey ? NormalFontColor : WowColor::FromWow(.5f, .5f, .5f))
                     .ShadowOffset(FVector2D(1, -1) * Scale).ShadowColorAndOpacity(FLinearColor::Black)
                 ]);
-            HoverTip(*Canvas, SellButton, 232, 476, TEXT("Sell all poor-quality (grey) items in your bags."));
+            HoverTip(*Canvas, SellButton, 232, 476, FWowLocalizedStrings::CustomUi(TEXT("Sell all poor-quality (grey) items in your bags."), TEXT("出售背包中所有粗糙品质（灰色）物品。"), TEXT("出售背包中所有粗糙品質（灰色）物品。")));
         }
     }
 
@@ -635,7 +639,7 @@ TSharedRef<SWidget> SWowVendorWindow::BuildFrame()
             }
             const FWowVendorItem& Item = CurrentItems[ItemIndex];
             const FWowItemTemplateInfo* Info = FWowItemPresentation::Info(C, Item.ItemId);
-            const FString Name = Info ? Info->Name : TEXT("Retrieving item information");
+            const FString Name = Info ? Info->Name : FWowLocalizedStrings::CustomUi(TEXT("Retrieving item information"), TEXT("正在获取物品信息"), TEXT("正在取得物品資訊"));
             const FLinearColor NameColor = Info ? FWowInventoryManager::GetQualityColor(static_cast<uint8>(Info->Quality)) : NormalFontColor;
             const bool bUsable = !Info || !Player || static_cast<int64>(Info->RequiredLevel) <= static_cast<int64>(Player->GetLevel());
             const int32 Stock = Item.MaxCount == MAX_uint32 ? -1 : static_cast<int32>(Item.MaxCount);
@@ -646,11 +650,11 @@ TSharedRef<SWidget> SWowVendorWindow::BuildFrame()
         // Paging (only with more than one page).
         if (CurrentItems.Num() > MerchantItemsPerPage)
         {
-            PlaceText(*Canvas, 126, 348, 104, 14, FString::Printf(TEXT("Page %d of %d"), Page + 1, NumPages()), NormalFontColor, 12, HAlign_Center);
+            PlaceText(*Canvas, 126, 347, 104, 16, FString::Printf(TEXT("%s %d/%d"), *FWowLocalizedStrings::CustomUi(TEXT("Page"), TEXT("页数"), TEXT("頁數")), Page + 1, NumPages()), NormalFontColor, 13, HAlign_Center);
             PlaceImage(*Canvas, 21, 339, 32, 32, Brush(TEXT("Interface\\Buttons\\UI-PageButton-Background")));
             PlaceImage(*Canvas, 308, 339, 32, 32, Brush(TEXT("Interface\\Buttons\\UI-PageButton-Background")));
-            PlaceText(*Canvas, 53, 348, 60, 14, TEXT("Prev"), NormalFontColor, 12, HAlign_Left);
-            PlaceText(*Canvas, 245, 348, 60, 14, TEXT("Next"), NormalFontColor, 12, HAlign_Right);
+            PlaceText(*Canvas, 53, 347, 60, 16, Loc.Global(TEXT("PREV"), *FWowLocalizedStrings::CustomUi(TEXT("Prev"), TEXT("上一页"), TEXT("上一頁"))), NormalFontColor, 13, HAlign_Left);
+            PlaceText(*Canvas, 245, 347, 60, 16, Loc.Global(TEXT("NEXT"), *FWowLocalizedStrings::CustomUi(TEXT("Next"), TEXT("下一页"), TEXT("下一頁"))), NormalFontColor, 13, HAlign_Right);
             if (const FButtonStyle* PrevStyle = TextureButtonStyle(TEXT("Interface\\Buttons\\UI-SpellbookIcon-PrevPage-Up"),
                 TEXT("Interface\\Buttons\\UI-SpellbookIcon-PrevPage-Down"), TEXT("Interface\\Buttons\\UI-SpellbookIcon-PrevPage-Disabled")))
                 Place(*Canvas, 21, 340, 32, 32, SNew(SButton).ButtonStyle(PrevStyle).ClickMethod(EButtonClickMethod::MouseDown)
@@ -668,7 +672,7 @@ TSharedRef<SWidget> SWowVendorWindow::BuildFrame()
         // Repair buttons (armorers only).
         if (CanRepair())
         {
-            PlaceText(*Canvas, 26, 395, 120, 14, TEXT("Repair Items"), HighlightFontColor, 10, HAlign_Left);
+            PlaceText(*Canvas, 26, 395, 120, 16, Loc.Global(TEXT("REPAIR_ITEMS"), *FWowLocalizedStrings::CustomUi(TEXT("Repair Items"), TEXT("修理物品"), TEXT("修理物品"))), HighlightFontColor, 11, HAlign_Left);
             // MerchantFrame_UpdateRepairButtons: with no repair cost the buttons are
             // desaturated and do nothing (no highlight either).
             const bool bCanRepairNow = IsAnythingDamaged();
@@ -697,8 +701,8 @@ TSharedRef<SWidget> SWowVendorWindow::BuildFrame()
                 *Holder = Hit;
                 HoverTip(*Canvas, Hit, X + 38, 385, Tip);
             };
-            RepairButton(98, 0.f, .28125f, TEXT("Repair an Item"));
-            RepairButton(136, .28125f, .5625f, TEXT("Repair All Items"));
+            RepairButton(98, 0.f, .28125f, Loc.Global(TEXT("REPAIR_AN_ITEM"), *FWowLocalizedStrings::CustomUi(TEXT("Repair an Item"), TEXT("修理一件物品"), TEXT("修理一件物品"))));
+            RepairButton(136, .28125f, .5625f, Loc.Global(TEXT("REPAIR_ALL_ITEMS"), *FWowLocalizedStrings::CustomUi(TEXT("Repair All Items"), TEXT("修理所有物品"), TEXT("修理所有物品"))));
         }
 
         // Last sold item (MerchantBuyBackItem), bought back with a click.
@@ -760,8 +764,8 @@ TSharedRef<SWidget> SWowVendorWindow::BuildFrame()
 
     // Merchant / Buyback tabs (CharacterFrameTabButtonTemplate), Tab1 centred at BOTTOMLEFT (60, 46).
     {
-        const FSlateFontInfo TabFont = Font(10);
-        const FString Labels[2] = { TEXT("Merchant"), TEXT("Buyback") };
+        const FSlateFontInfo TabFont = Font(12);
+        const FString Labels[2] = { MerchantLabel, BuybackLabel };
         const float W0 = TextWidth(Labels[0], TabFont) / Scale + 40.f;
         float X = 60.f - W0 * .5f;
         const float Y = MerchantH - 46.f - 16.f;
@@ -774,7 +778,7 @@ TSharedRef<SWidget> SWowVendorWindow::BuildFrame()
             PlaceImage(*Canvas, X, ArtY, 20, 32, Brush(Art, 0.f, .15625f, 0.f, 1.f));
             PlaceImage(*Canvas, X + 20, ArtY, W - 40, 32, Brush(Art, .15625f, .84375f, 0.f, 1.f));
             PlaceImage(*Canvas, X + W - 20, ArtY, 20, 32, Brush(Art, .84375f, 1.f, 0.f, 1.f));
-            PlaceText(*Canvas, X, Y + 6, W, 16, Labels[Index], bSelected ? HighlightFontColor : NormalFontColor, 10, HAlign_Center);
+            PlaceText(*Canvas, X, Y + 6, W, 16, Labels[Index], bSelected ? HighlightFontColor : NormalFontColor, 12, HAlign_Center);
             TSharedRef<TWeakPtr<SBorder>> Holder = MakeShared<TWeakPtr<SBorder>>();
             TSharedPtr<SBorder> Hit;
             Place(*Canvas, X, Y, W, 32, SAssignNew(Hit, SBorder).BorderImage(FCoreStyle::Get().GetBrush("NoBorder")).Padding(FMargin(10 * Scale, 0))

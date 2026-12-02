@@ -2284,7 +2284,24 @@ void FWowFrameManager::PlaceDockPanel(int64 Handle,FVector2D Position,float Scal
     const bool bMoved=Entry->Def.Anchors.Num()!=1 || Entry->Def.Anchors[0].RelativeTo!=Anchor.RelativeTo
         || !FMath::IsNearlyEqual(Entry->Def.Anchors[0].OffsetX,Anchor.OffsetX)
         || !FMath::IsNearlyEqual(Entry->Def.Anchors[0].OffsetY,Anchor.OffsetY);
-    if(bMoved)SetFrameAnchors(Handle,{Anchor});
+    if(bMoved)
+    {
+        SetFrameAnchors(Handle,{Anchor});
+        // Keep addon side-panels anchored to PaperDollFrame/CharacterFrame (e.g. MerInspectSelfFrame)
+        // synchronized after ReflowPanels docks CharacterFrame so they never overlap its right border.
+        if(Entry->Def.Name.Equals(TEXT("CharacterFrame"),ESearchCase::IgnoreCase))
+        {
+            for(const TCHAR* SidePanel : { TEXT("MerInspectSelfFrame"), TEXT("MerInspectTargetFrame") })
+            {
+                const int64 SideHandle=FindFrame(SidePanel);
+                if(const FFrameEntry* SideEntry=Frames.Find(SideHandle); SideEntry && !SideEntry->Def.bHidden && SideEntry->Widget.IsValid())
+                {
+                    InvalidateFrameRectsRecursive(SideHandle);
+                    ApplyAnchors(SideEntry->Widget.Get(), SideEntry->Def);
+                }
+            }
+        }
+    }
     if(Entry->Widget.IsValid())
     {
         Entry->Widget->SetRenderTransformPivot(FVector2D::ZeroVector);
@@ -3755,6 +3772,24 @@ FWowFrameManager::FFrameRect FWowFrameManager::GetFrameRect(const FString& Frame
 		return *Cached;
 	}
 
+	// Guard against cyclic anchor/parent references (e.g. BigFoot on-demand modules creating
+	// A -> B -> A or self-anchors), which previously caused EXCEPTION_STACK_OVERFLOW.
+	static thread_local TSet<FString> ActiveRectLookups;
+	if (ActiveRectLookups.Contains(FrameName) || ActiveRectLookups.Num() >= 64)
+	{
+		const int64 CycleHandle = FindFrame(FrameName);
+		const FWowFrameDef* CycleDef = CycleHandle != -1 ? GetFrameDef(CycleHandle) : nullptr;
+		const float W = CycleDef && CycleDef->Width > 0.f ? CycleDef->Width : 200.0f;
+		const float H = CycleDef && CycleDef->Height > 0.f ? CycleDef->Height : 100.0f;
+		return FFrameRect(0.0f, 0.0f, W, H);
+	}
+	struct FActiveRectScope
+	{
+		const FString& Key;
+		FActiveRectScope(const FString& InKey) : Key(InKey) { ActiveRectLookups.Add(Key); }
+		~FActiveRectScope() { ActiveRectLookups.Remove(Key); }
+	} ScopeGuard(FrameName);
+
 	// Try to look up the frame and calculate its rect
 	int64 Handle = FindFrame(FrameName);
 	if (Handle != -1)
@@ -3764,7 +3799,9 @@ FWowFrameManager::FFrameRect FWowFrameManager::GetFrameRect(const FString& Frame
 		{
 			if (Def->bSetAllPoints)
             {
-                const FFrameRect Rect = GetFrameRect(Def->Parent);
+                const FFrameRect Rect = (!Def->Parent.IsEmpty() && Def->Parent != FrameName)
+                    ? GetFrameRect(Def->Parent)
+                    : GetFrameRect(TEXT("UIParent"));
                 FrameRects.Add(FrameName, Rect);
                 return Rect;
             }
@@ -3774,7 +3811,10 @@ FWowFrameManager::FFrameRect FWowFrameManager::GetFrameRect(const FString& Frame
 			if (!Def->Anchors.IsEmpty())
 			{
 				const FWowAnchor& Anchor = Def->Anchors[0];
-				FFrameRect ParentRect = GetFrameRect(Anchor.RelativeTo.IsEmpty() ? Def->Parent : Anchor.RelativeTo);
+				const FString TargetName = Anchor.RelativeTo.IsEmpty() ? Def->Parent : Anchor.RelativeTo;
+				FFrameRect ParentRect = (!TargetName.IsEmpty() && TargetName != FrameName)
+					? GetFrameRect(TargetName)
+					: GetFrameRect(TEXT("UIParent"));
 				FVector2D ParentAnchorPos = FVector2D(ParentRect.X, ParentRect.Y) +
 					GetAnchorPointOffset(Anchor.RelativePoint, ParentRect.W, ParentRect.H);
 				FVector2D FrameAnchorOffset = GetAnchorPointOffset(Anchor.Point, Rect.W, Rect.H);
@@ -4760,7 +4800,7 @@ UWowBackdropWidget* FWowFrameManager::CreateBackdrop(UCanvasPanel* Container, co
 			TooltipBackdrops.Add(Handle);
 		else TooltipBackdrops.Remove(Handle);
 		if (TooltipBackdrops.Contains(Handle)) Widget->SetBackgroundColor(bDropDownMenu
-			? WowColor::FromWow(0.02f, 0.02f, 0.03f, 0.98f) : FWowWindowStyle::TooltipBackgroundColor());
+			? WowColor::FromWow(0.02f, 0.02f, 0.03f, 0.98f) : WowColor::FromWow(0.09f, 0.09f, 0.19f, 0.90f));
 	}
 	return Widget;
 }
@@ -4837,7 +4877,7 @@ void FWowFrameManager::SetFrameBackdropColor(int64 Handle, const FLinearColor& C
 		// UIDropDownMenu's own SetBackdropColor turned the near-opaque menu into the half-see-through
 		// tooltip colour: the stat text underneath showed through the Melee/Ranged menu (Stefan 10.10).
 		else if (TooltipBackdrops.Contains(Handle)) (*Found)->SetBackgroundColor(GetFrameName(Handle).StartsWith(TEXT("DropDownList"))
-			? WowColor::FromWow(0.02f, 0.02f, 0.03f, 0.98f) : FWowWindowStyle::TooltipBackgroundColor());
+			? WowColor::FromWow(0.02f, 0.02f, 0.03f, 0.98f) : WowColor::FromWow(0.09f, 0.09f, 0.19f, 0.90f));
 		else (*Found)->SetBackgroundColor(Color);
 	}
 }
@@ -6664,30 +6704,27 @@ void FWowFrameManager::UpdateCharacterSheet(const FWowPlayerEntity& Player, cons
 		// the first-open state (Stefan 10.10: new staff and gloves never shown).
 		const FString ClientIconName = FString(Placeholder.IconName) + TEXT("Client");
 		UImage* Icon = GetNamedTexture(ClientIconName);
-		if (!AuthoredIcon && !Icon)
+		UCanvasPanel* SlotCanvasForIcon = Cast<UCanvasPanel>(GetWidgetForHandle(FindFrame(Placeholder.FrameName)));
+		if (!Icon && (AuthoredIcon || SlotCanvasForIcon))
 		{
-			continue;
-		}
-		if (!Icon)
-		{
-			if (UCanvasPanel* ParentCanvas = Cast<UCanvasPanel>(AuthoredIcon->GetParent()))
+			UCanvasPanel* ParentCanvas = AuthoredIcon ? Cast<UCanvasPanel>(AuthoredIcon->GetParent()) : SlotCanvasForIcon;
+			if (!ParentCanvas) ParentCanvas = SlotCanvasForIcon;
+			if (ParentCanvas)
 			{
 				Icon = NewObject<UImage>(ParentCanvas);
 				if (UCanvasPanelSlot* NewSlot = ParentCanvas->AddChildToCanvas(Icon))
 				{
-					if (const UCanvasPanelSlot* OldSlot = Cast<UCanvasPanelSlot>(AuthoredIcon->Slot))
-					{
-						NewSlot->SetAnchors(OldSlot->GetAnchors());
-						NewSlot->SetPosition(OldSlot->GetPosition());
-						NewSlot->SetSize(OldSlot->GetSize());
-						NewSlot->SetAlignment(OldSlot->GetAlignment());
-						NewSlot->SetZOrder(FMath::Max(OldSlot->GetZOrder() + 1, 32000));
-					}
+					NewSlot->SetAnchors(FAnchors(0.0f, 0.0f));
+					NewSlot->SetAlignment(FVector2D::ZeroVector);
+					NewSlot->SetAutoSize(false);
+					NewSlot->SetPosition(FVector2D::ZeroVector);
+					NewSlot->SetSize(FVector2D(35.0f * UIScale));
+					NewSlot->SetZOrder(32000);
 				}
 				NamedTextureWidgets.Add(ClientIconName, Icon);
 			}
 		}
-		if (AuthoredIcon)
+		if (AuthoredIcon && AuthoredIcon != Icon)
 		{
 			AuthoredIcon->SetVisibility(ESlateVisibility::Collapsed);
 			if (UPanelWidget* Parent = AuthoredIcon->GetParent())
@@ -6699,6 +6736,27 @@ void FWowFrameManager::UpdateCharacterSheet(const FWowPlayerEntity& Player, cons
 		{
 			continue;
 		}
+		// Keep Placeholder.IconName mapped to Icon so Lua SetItemButtonTexture -> LF_TextureSetTexture
+		// never falls through to creating a duplicate 64x64 unclipped UImage when AuthoredIcon is GC'd.
+		NamedTextureWidgets.Add(Placeholder.IconName, Icon);
+		// Prune any oversized orphan UImage previously created by Lua fallback on this slot canvas.
+		if (SlotCanvasForIcon)
+		{
+			for (int32 ChildIdx = SlotCanvasForIcon->GetChildrenCount() - 1; ChildIdx >= 0; --ChildIdx)
+			{
+				UImage* ChildImg = Cast<UImage>(SlotCanvasForIcon->GetChildAt(ChildIdx));
+				if (!ChildImg || ChildImg == Icon) continue;
+				if (const UCanvasPanelSlot* ChildSlot = Cast<UCanvasPanelSlot>(ChildImg->Slot))
+				{
+					const FVector2D ChildSz = ChildSlot->GetSize();
+					if (ChildSlot->GetAnchors().Minimum == ChildSlot->GetAnchors().Maximum
+						&& (ChildSz.X > 42.0f * UIScale || ChildSz.Y > 42.0f * UIScale))
+					{
+						SlotCanvasForIcon->RemoveChild(ChildImg);
+					}
+				}
+			}
+		}
 		FString ChosenTexture = bEmptySlot ? Placeholder.TexturePath : ResolveEquippedItemIcon(ItemEntry);
 		if (!bEmptySlot && ChosenTexture.IsEmpty())
 		{
@@ -6708,7 +6766,7 @@ void FWowFrameManager::UpdateCharacterSheet(const FWowPlayerEntity& Player, cons
 		{
 			FSlateBrush Brush;
 			Brush.SetResourceObject(Texture);
-			Brush.ImageSize = FVector2D(32.0f * UIScale);
+			Brush.ImageSize = FVector2D(35.0f * UIScale);
 			Brush.DrawAs = ESlateBrushDrawType::Image;
 			Icon->SetBrush(Brush);
 			Icon->SetColorAndOpacity(FLinearColor::White);
@@ -6716,9 +6774,11 @@ void FWowFrameManager::UpdateCharacterSheet(const FWowPlayerEntity& Player, cons
 			Icon->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 			if (UCanvasPanelSlot* IconSlot = Cast<UCanvasPanelSlot>(Icon->Slot))
 			{
+				IconSlot->SetAnchors(FAnchors(0.0f, 0.0f));
+				IconSlot->SetAlignment(FVector2D::ZeroVector);
 				IconSlot->SetAutoSize(false);
 				IconSlot->SetPosition(FVector2D::ZeroVector);
-				IconSlot->SetSize(FVector2D(32.0f * UIScale));
+				IconSlot->SetSize(FVector2D(35.0f * UIScale));
 				IconSlot->SetZOrder(32000);
 			}
 		}
@@ -14511,7 +14571,36 @@ int64 FWowFrameManager::GetScrollChild(int64 ScrollFrameHandle) const
 	if (ScrollFrameHandle < 0)
 		return -1;
 
-	return ScrollChildHandles.FindRef(ScrollFrameHandle);
+	if (const int64* Found = ScrollChildHandles.Find(ScrollFrameHandle))
+	{
+		return *Found;
+	}
+
+	// XML-defined <ScrollChild> frames are instantiated as regular children without calling SetScrollChild().
+	// Resolve them so GetScrollChild() works for Blizzard_AchievementUI and other HybridScrollFrames.
+	const FFrameEntry* ScrollEntry = Frames.Find(ScrollFrameHandle);
+	if (!ScrollEntry || ScrollEntry->Def.Type != EWowFrameType::ScrollFrame)
+	{
+		return -1;
+	}
+
+	int64 FallbackFrameChild = -1;
+	for (const TPair<int64, FFrameEntry>& Pair : Frames)
+	{
+		if (Pair.Value.ParentHandle != ScrollFrameHandle)
+		{
+			continue;
+		}
+		if (Pair.Value.Def.Name.EndsWith(TEXT("ScrollChild"), ESearchCase::IgnoreCase))
+		{
+			return Pair.Key;
+		}
+		if (FallbackFrameChild < 0 && Pair.Value.Def.Type == EWowFrameType::Frame)
+		{
+			FallbackFrameChild = Pair.Key;
+		}
+	}
+	return FallbackFrameChild;
 }
 
 void FWowFrameManager::SetVerticalScroll(int64 ScrollFrameHandle, float Offset)
@@ -14905,37 +14994,41 @@ void FWowFrameManager::EnsureTooltipPresentation(int64 TooltipHandle)
 		return;
 	}
 
+	// Use WotLK's authentic UI-Tooltip-Border (16px beveled metallic silver frame) +
+	// TOOLTIP_DEFAULT_BACKGROUND_COLOR (translucent dark slate-blue) backdrop.
+	UWowBackdropWidget* BackdropWidget = nullptr;
+	if (const TWeakObjectPtr<UWowBackdropWidget>* Found = BackdropWidgets.Find(TooltipHandle); Found && Found->IsValid())
+	{
+		BackdropWidget = Found->Get();
+	}
+	if (!BackdropWidget)
+	{
+		FWowBackdrop DefaultTooltipBackdrop;
+		DefaultTooltipBackdrop.BgFile = TEXT("Interface\\Tooltips\\UI-Tooltip-Background");
+		DefaultTooltipBackdrop.EdgeFile = TEXT("Interface\\Tooltips\\UI-Tooltip-Border");
+		DefaultTooltipBackdrop.Tile = true;
+		DefaultTooltipBackdrop.TileSize = 16.0f;
+		DefaultTooltipBackdrop.EdgeSize = 16.0f;
+		DefaultTooltipBackdrop.InsetLeft = 5.0f;
+		DefaultTooltipBackdrop.InsetRight = 5.0f;
+		DefaultTooltipBackdrop.InsetTop = 5.0f;
+		DefaultTooltipBackdrop.InsetBottom = 5.0f;
+		BackdropWidget = CreateBackdrop(TooltipCanvas, DefaultTooltipBackdrop, TooltipHandle);
+	}
+	if (BackdropWidget)
+	{
+		BackdropWidget->SetVisibility(ESlateVisibility::HitTestInvisible);
+		BackdropWidget->SetRenderOpacity(1.0f);
+		BackdropWidget->SetBackgroundColor(WowColor::FromWow(0.09f, 0.09f, 0.19f, 0.90f));
+		BackdropWidget->SetBorderColor(FLinearColor::White);
+	}
+
+	// Hide legacy flat-black NativeBackdrop override so the authentic beveled tooltip border shows.
 	const FString BackdropName = TooltipDef->Name + TEXT("NativeBackdrop");
-	UImage* NativeBackdrop = GetNamedTexture(BackdropName);
-	if (!NativeBackdrop)
+	if (UImage* NativeBackdrop = GetNamedTexture(BackdropName))
 	{
-		NativeBackdrop = NewObject<UImage>(TooltipCanvas);
-		NativeBackdrop->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
-		TooltipCanvas->AddChildToCanvas(NativeBackdrop);
-		NamedTextureWidgets.Add(BackdropName, NativeBackdrop);
-	}
-
-	// The chat window's black, half-transparent background (Stefan: no grey anywhere; the
-	// rounded box with its grey outline drew as a raw grey plate, worst on the VR panels).
-	NativeBackdrop->SetBrush(FSlateColorBrush(FWowWindowStyle::TooltipBackgroundColor()));
-	if (UCanvasPanelSlot* BackdropSlot = Cast<UCanvasPanelSlot>(NativeBackdrop->Slot))
-	{
-		BackdropSlot->SetAnchors(FAnchors(0.0f, 0.0f, 1.0f, 1.0f));
-		BackdropSlot->SetOffsets(FMargin(-2.0f * UIScale));
-		BackdropSlot->SetZOrder(-50);
-	}
-
-	// Replace the gray FrameXML backdrop while retaining all text and item content.
-	for (int32 ChildIndex = 0; ChildIndex < TooltipCanvas->GetChildrenCount(); ++ChildIndex)
-	{
-        if(auto* Border=Cast<UBorder>(TooltipCanvas->GetChildAt(ChildIndex))) Border->SetRenderOpacity(0);
-        if(auto* Backdrop=Cast<UWowBackdropWidget>(TooltipCanvas->GetChildAt(ChildIndex))) Backdrop->SetRenderOpacity(0);
-		UImage* Image = Cast<UImage>(TooltipCanvas->GetChildAt(ChildIndex));
-		UCanvasPanelSlot* ImageSlot = Image ? Cast<UCanvasPanelSlot>(Image->Slot) : nullptr;
-		if (Image && Image != NativeBackdrop && ImageSlot && ImageSlot->GetZOrder() <= 0)
-		{
-			Image->SetRenderOpacity(0.0f);
-		}
+		NativeBackdrop->SetVisibility(ESlateVisibility::Collapsed);
+		NativeBackdrop->SetRenderOpacity(0.0f);
 	}
 
 	PositionTooltipAtScreenCorner(TooltipHandle);

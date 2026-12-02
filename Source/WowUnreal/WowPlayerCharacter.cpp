@@ -2650,6 +2650,15 @@ void AWowPlayerCharacter::SetCharacterModel(UWorld* World, FMpqManager* Mpq, FWo
 			GetMesh()->bCastDynamicShadow = true;
 			GetMesh()->bCastInsetShadow = true;
 			GetMesh()->bCastContactShadow = true;
+			GetMesh()->ComponentTags.Remove(TEXT("WowBackSheathTauren"));
+			GetMesh()->ComponentTags.Remove(TEXT("WowBackSheathBulky"));
+			for (const FName& Tag : MainMesh->ComponentTags)
+			{
+				if (Tag == TEXT("WowBackSheathTauren") || Tag == TEXT("WowBackSheathBulky"))
+				{
+					GetMesh()->ComponentTags.AddUnique(Tag);
+				}
+			}
 
 			// Copy materials
 			for (int32 MatIdx = 0; MatIdx < MainMesh->GetNumMaterials(); ++MatIdx)
@@ -2980,6 +2989,15 @@ void AWowPlayerCharacter::SetCharacterModelWithEquipment(UWorld* World, FMpqMana
 			GetMesh()->bCastDynamicShadow = true;
 			GetMesh()->bCastInsetShadow = true;
 			GetMesh()->bCastContactShadow = true;
+			GetMesh()->ComponentTags.Remove(TEXT("WowBackSheathTauren"));
+			GetMesh()->ComponentTags.Remove(TEXT("WowBackSheathBulky"));
+			for (const FName& Tag : MainMesh->ComponentTags)
+			{
+				if (Tag == TEXT("WowBackSheathTauren") || Tag == TEXT("WowBackSheathBulky"))
+				{
+					GetMesh()->ComponentTags.AddUnique(Tag);
+				}
+			}
 
 			// Copy materials
 			for (int32 MatIdx = 0; MatIdx < MainMesh->GetNumMaterials(); ++MatIdx)

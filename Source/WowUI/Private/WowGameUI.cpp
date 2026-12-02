@@ -391,6 +391,7 @@ void UWowGameUI::AddManagedPanel(FName Name,TSharedRef<SWidget> Widget,FVector2D
         [Widget];
     ViewportContainers.Add(Container);
     FWowUiSurfaces::Add(Container, EWowUiZone::Windows, 210, Name);
+    RegisterFrameMoveInput();
 }
 
 void UWowGameUI::SetPanelHitInsets(FName Name,const FMargin& FractionOfSize)
@@ -431,21 +432,32 @@ void UWowGameUI::ReflowPanels()
                     FVector2D Size=FVector2D(FMath::Max(Def->Width,320.0f),FMath::Max(Def->Height,480.0f))*WowToSlate;
                     if(const UWidget* FrameWidget=Frames->GetWidgetForHandle(Handle);FrameWidget&&ViewportAbsScale>0.f&&Def->Width>1.f)
                     {
-                        // Layout geometry: the row's render scale is not part of it.
+                        // Strip PlaceDockPanel's own RenderScale before measuring so shrinking a row
+                        // never feeds back into the unscaled layout size on subsequent frames.
+                        const FVector2D RenderScale=FrameWidget->GetRenderTransform().Scale;
+                        const float ScaleX=FMath::Abs(RenderScale.X)>0.05f?FMath::Abs(RenderScale.X):1.0f;
+                        const float ScaleY=FMath::Abs(RenderScale.Y)>0.05f?FMath::Abs(RenderScale.Y):1.0f;
                         const FVector2D Measured=FrameWidget->GetCachedGeometry().GetAbsoluteSize()/ViewportAbsScale;
-                        if(Measured.X>8.f&&Measured.Y>8.f)
+                        const FVector2D Unscaled(Measured.X/ScaleX,Measured.Y/ScaleY);
+                        if(Unscaled.X>8.f&&Unscaled.Y>8.f)
                         {
-                            Size=Measured;
-                            SlatePerFrameUnit.Add(Name,Measured.X/Def->Width);
+                            Size=Unscaled;
+                            SlatePerFrameUnit.Add(Name,Unscaled.X/Def->Width);
                         }
                     }
                     Sizes.Add(Name,Size);
                 }
         }
     }
+    // ManagedPanels are hosted in ViewportOverlayWidget (inside UE5's SDPIScaler), while their
+    // DesiredSize uses FrameManager::UIScale (= RawViewportScale / DPIScale). Convert between
+    // pre-DPI Slate units and viewport-local pixels using NativeDpiScale = WowToSlate / UIScale
+    // so NativeVendor/NativeQuest/NativeAchievements are laid out at true 1:1 WotLK proportions.
+    const float NativeDpiScale=(Frames&&Frames->GetUIScale()>0.f&&WowToSlate>0.f)
+        ? FMath::Clamp(WowToSlate/Frames->GetUIScale(),0.25f,4.0f) : 1.0f;
     for(const auto& Pair:ManagedPanels)
         if(auto Widget=Pair.Value.Widget.Pin())
-            if(Widget->GetVisibility().IsVisible())Sizes.Add(Pair.Key,LivePanelSize(Pair.Value.Widget,Pair.Value.Size));
+            if(Widget->GetVisibility().IsVisible())Sizes.Add(Pair.Key,LivePanelSize(Pair.Value.Widget,Pair.Value.Size)*NativeDpiScale);
     PanelOrder.RemoveAll([&](FName Name){return !Sizes.Contains(Name);});
     // Stable order: existing windows keep their slot, newly visible windows append.
     TArray<FName> Added;for(const auto& Pair:Sizes)if(!PanelOrder.Contains(Pair.Key))Added.Add(Pair.Key);
@@ -520,9 +532,11 @@ void UWowGameUI::ReflowPanels()
         const auto& Place=Placements[I];
         if(auto* Native=ManagedPanels.Find(PanelOrder[I]))
         {
-            Native->Position=Place.Position;Native->Scale=Place.Scale;
+            FVector2D ViewportPos=Place.Position;
             if(const auto* Saved=FWowFrameLayout::Positions().Find(PanelOrder[I].ToString()))
-                Native->Position=FWowFrameLayout::ClampPosition(*Saved,Native->Size*Place.Scale,ViewSize);
+                ViewportPos=FWowFrameLayout::ClampPosition(*Saved,OrderedSizes[I]*Place.Scale,ViewSize);
+            Native->Position=ViewportPos/NativeDpiScale;
+            Native->Scale=Place.Scale;
             if(auto Widget=Native->Widget.Pin())Widget->SetRenderTransform(FSlateRenderTransform(Place.Scale));
         }
         else if(Frames)

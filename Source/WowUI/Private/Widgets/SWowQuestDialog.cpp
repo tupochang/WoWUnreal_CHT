@@ -925,11 +925,12 @@ TSharedRef<SWidget> SWowQuestDialog::MakeRichText(const FString& Input, const FL
     }
     auto RegisterStyle = [this](const FLinearColor& Value)
     {
-        const FName Name(*FString::Printf(TEXT("c%s"), *Value.ToFColor(false).ToHex()));
+        const int32 BodyPts = FMath::Max(12, FMath::RoundToInt(15.f * GetScale() * .75f));
+        const FName Name(*FString::Printf(TEXT("c%s_%d"), *Value.ToFColor(false).ToHex(), BodyPts));
         if (!RegisteredTextStyles.Contains(Name))
         {
             RichTextStyles->Set(Name, FTextBlockStyle()
-                .SetFont(FWowWindowStyle::TitleFont(12))
+                .SetFont(FWowWindowStyle::TitleFont(BodyPts))
                 .SetColorAndOpacity(Value)
                 .SetShadowOffset(FVector2D::ZeroVector)
                 .SetShadowColorAndOpacity(FLinearColor(0.0f, 0.0f, 0.0f, 0.85f)));
@@ -1050,18 +1051,18 @@ void SWowQuestDialog::ScrollPage(float Direction)
 FString SWowQuestDialog::TitleName() const
 {
     const FString Name = bIsQuestList ? CurrentMenu.NpcName : CurrentQuest.QuestGiverName;
-    return Name.IsEmpty() ? FString(TEXT("Quest")) : Name;
+    return Name.IsEmpty() ? FWowLocalizedStrings::Get().Global(TEXT("QUESTS_LABEL"), TEXT("任務")) : Name;
 }
 
 FSlateFontInfo SWowQuestDialog::TitleFontFor(const FString& Text) const
 {
-    // GameFontHighlight (12) at the window scale, shrunk until the name fits QuestFrameNpcNameText's 235.
+    // GameFontHighlight (14) at the window scale, shrunk until the name fits QuestFrameNpcNameText's 235.
     const float S = GetScale();
-    FSlateFontInfo Font = FWowWindowStyle::TitleFont(FMath::Max(7, FMath::RoundToInt(12.f * S * .75f)));
+    FSlateFontInfo Font = FWowWindowStyle::TitleFont(FMath::Max(9, FMath::RoundToInt(14.f * S * .75f)));
     if (FSlateApplication::IsInitialized())
     {
         const TSharedRef<FSlateFontMeasure> Measure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
-        while (Font.Size > 6 && Measure->Measure(Text, Font).X > 235.f * S) --Font.Size;
+        while (Font.Size > 7 && Measure->Measure(Text, Font).X > 235.f * S) --Font.Size;
     }
     return Font;
 }
@@ -1070,7 +1071,7 @@ const FTextBlockStyle* SWowQuestDialog::PanelButtonTextStyle() const
 {
     // UIPanelButtonTemplate text: GameFontNormal in the button's foreground (gold, white on hover,
     // grey disabled), at the window scale.
-    const int32 Size = FMath::Max(7, FMath::RoundToInt(12.f * GetScale() * .75f));
+    const int32 Size = FMath::Max(9, FMath::RoundToInt(13.f * GetScale() * .75f));
     if (ButtonTextStyle.Font.Size != Size || !ButtonTextStyle.Font.HasValidFont())
     {
         ButtonTextStyle = FTextBlockStyle(FCoreStyle::Get().GetWidgetStyle<FTextBlockStyle>("NormalText"));

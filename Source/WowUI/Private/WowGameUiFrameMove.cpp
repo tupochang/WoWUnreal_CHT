@@ -13,6 +13,11 @@
 #include "Widgets/SViewport.h"
 #include "UnrealClient.h"
 
+namespace
+{
+    bool GBeginMoveTitleBarOnly = false;
+}
+
 class FWowFrameMoveInput : public IInputProcessor
 {
     TWeakObjectPtr<UWowGameUI> Owner;
@@ -23,31 +28,37 @@ public:
         if(Owner.IsValid()&&Owner->IsMovingFrame()&&(!App.IsActive()||!App.GetPressedMouseButtons().Contains(EKeys::LeftMouseButton)))
             Owner->EndFrameMove();
     }
-    // A Ctrl press only becomes a frame move once the mouse travels a few pixels; a plain
-    // Ctrl-click goes through to the UI (the objectives tracker's Ctrl-click diamond was swallowed
-    // because the tracker is movable - Stefan, quest diamonds never appeared).
+    // A drag starts only once the mouse travels a few pixels: Ctrl+Left-drag moves any movable
+    // frame, and plain Left-drag on a native panel's title bar moves that panel directly.
     bool bPendingMove=false;
+    bool bStartedWithCtrl=false;
     FVector2D PendingAt=FVector2D::ZeroVector;
     virtual bool HandleMouseButtonDownEvent(FSlateApplication&,const FPointerEvent& E) override
     {
-        if(Owner.IsValid()&&E.GetEffectingButton()==EKeys::LeftMouseButton&&E.IsControlDown()&&!E.IsMouseButtonDown(EKeys::RightMouseButton))
-        {bPendingMove=true;PendingAt=E.GetScreenSpacePosition();}
+        if(Owner.IsValid()&&E.GetEffectingButton()==EKeys::LeftMouseButton&&!E.IsMouseButtonDown(EKeys::RightMouseButton))
+        {
+            bPendingMove=true;
+            bStartedWithCtrl=E.IsControlDown();
+            PendingAt=E.GetScreenSpacePosition();
+        }
         return false;
     }
     virtual bool HandleMouseMoveEvent(FSlateApplication&,const FPointerEvent& E) override
     {
         if(Owner.IsValid()&&bPendingMove&&!Owner->IsMovingFrame())
         {
-            if(!E.IsMouseButtonDown(EKeys::LeftMouseButton)||!E.IsControlDown()){bPendingMove=false;return false;}
+            if(!E.IsMouseButtonDown(EKeys::LeftMouseButton)||(bStartedWithCtrl&&!E.IsControlDown())){bPendingMove=false;return false;}
             if(FVector2D::Distance(E.GetScreenSpacePosition(),PendingAt)<5.0)return false;
             bPendingMove=false;
-            if(Owner->BeginFrameMove(PendingAt)){Owner->UpdateFrameMove(E.GetScreenSpacePosition());return true;}
+            GBeginMoveTitleBarOnly=!bStartedWithCtrl;
+            const bool bStarted=Owner->BeginFrameMove(PendingAt);
+            GBeginMoveTitleBarOnly=false;
+            if(bStarted){Owner->UpdateFrameMove(E.GetScreenSpacePosition());return true;}
             return false;
         }
         if(!Owner.IsValid()||!Owner->IsMovingFrame())return false;
-        // Releasing Ctrl locks the position immediately; swallow the remaining
-        // left-button gesture so it cannot turn into an item click/camera drag.
-        if(E.IsControlDown())Owner->UpdateFrameMove(E.GetScreenSpacePosition());
+        // Releasing Ctrl locks a Ctrl-drag immediately; title-bar drags follow the mouse until release.
+        if(!bStartedWithCtrl||E.IsControlDown())Owner->UpdateFrameMove(E.GetScreenSpacePosition());
         return true;
     }
     virtual bool HandleMouseButtonUpEvent(FSlateApplication&,const FPointerEvent& E) override
@@ -92,7 +103,20 @@ bool UWowGameUI::BeginFrameMove(const FVector2D& Screen)
         if(auto* Panel=ManagedPanels.Find(PanelOrder[I]))
             if(auto W=Panel->Widget.Pin())
                 if(W->GetVisibility().IsVisible()&&W->GetCachedGeometry().IsUnderLocation(Screen))
-                {MovingFrameName=PanelOrder[I].ToString();Geometry=W->GetCachedGeometry();break;}
+                {
+                    if(GBeginMoveTitleBarOnly)
+                    {
+                        const FGeometry& PG=W->GetCachedGeometry();
+                        const FVector2D Local=PG.AbsoluteToLocal(Screen);
+                        const FVector2D LocalSize=PG.GetLocalSize();
+                        const float RightArt=LocalSize.X*(1.f-Panel->HitInsets.Right);
+                        const float TitleMaxY=FMath::Clamp(LocalSize.Y*0.11f,34.f,64.f);
+                        // Plain left-drag only catches the top title bar (leaving the top-right close button free).
+                        if(Local.Y<0.f||Local.Y>TitleMaxY||Local.X<0.f||Local.X>RightArt-48.f)continue;
+                    }
+                    MovingFrameName=PanelOrder[I].ToString();Geometry=W->GetCachedGeometry();break;
+                }
+    if(GBeginMoveTitleBarOnly&&MovingFrameName.IsEmpty())return false;
     if(MovingFrameName.IsEmpty()&&LootWindow.IsValid()&&LootWindow->GetVisibility().IsVisible()&&LootWindow->GetCachedGeometry().IsUnderLocation(Screen))
     {MovingFrameName=TEXT("NativeLoot");Geometry=LootWindow->GetCachedGeometry();}
     bMovingNativeWidget=false;

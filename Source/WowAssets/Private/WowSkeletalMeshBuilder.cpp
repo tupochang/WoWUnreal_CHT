@@ -243,8 +243,14 @@ USkeleton* FWowSkeletalMeshBuilder::CreateSkeleton(const FM2Data& Data, const FS
                 FVector Translation = Bone.PivotPoint - Data.Bones[Bone.ParentBone].PivotPoint;
                 FQuat Rotation = FQuat::Identity;
                 FVector Scale = FVector::OneVector;
-                if (const FM2AnimationData* Stand = Data.AnimationTracks.FindByPredicate(
-                    [](const FM2AnimationData& A) { return A.AnimationId == 0 && A.SubAnimationId == 0; }))
+                const FM2AnimationData* Stand = Data.AnimationTracks.FindByPredicate(
+                    [](const FM2AnimationData& A) { return A.AnimationId == 0 && A.SubAnimationId == 0; });
+                if (!Stand)
+                {
+                    Stand = Data.AnimationTracks.FindByPredicate(
+                        [](const FM2AnimationData& A) { return A.AnimationId == 0; });
+                }
+                if (Stand)
                 {
                     if (Stand->BoneTracks.IsValidIndex(FoundAttachment->Bone))
                     {

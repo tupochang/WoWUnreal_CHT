@@ -1131,6 +1131,9 @@ void FWowEquipmentManager::ApplySheathedTransform(UStaticMeshComponent* Equipmen
         }
         return;
     }
+    const bool bTaurenBack = CharacterMesh && CharacterMesh->ComponentHasTag(TEXT("WowBackSheathTauren"));
+    const bool bBulkyBack = bTaurenBack || (CharacterMesh && CharacterMesh->ComponentHasTag(TEXT("WowBackSheathBulky")));
+    const double BackPullY = bTaurenBack ? -14.0 : (bBulkyBack ? -8.0 : 0.0);
     const bool bSword = Equipment->ComponentHasTag(TEXT("WowSheathTwoHandSword"));
     const bool bAxe = Equipment->ComponentHasTag(TEXT("WowSheathTwoHandAxe"));
     const bool bStaff = Equipment->ComponentHasTag(TEXT("WowStaffWeapon")) ||
@@ -1211,7 +1214,7 @@ void FWowEquipmentManager::ApplySheathedTransform(UStaticMeshComponent* Equipmen
             Equipment->SetRelativeRotation(Live.GetRotation().Inverse() * SwordRotation);
             // Same body offsets as the axes but only 3 cm down (r549): toward the spine, in against the back.
             const FVector Mirror(-2.0 * Live.GetLocation().X, 0.0, 0.0);
-            Equipment->SetRelativeLocation(Live.InverseTransformVector(Mirror + FVector(Side * 6.0, 7.0, -3.0)));
+            Equipment->SetRelativeLocation(Live.InverseTransformVector(Mirror + FVector(Side * 6.0, 7.0 + BackPullY, -3.0)));
             return;
         }
         // r714 (Stefan, a night elf's two-hand mace: "needs to have the head in the other end, and also I think this
@@ -1228,9 +1231,61 @@ void FWowEquipmentManager::ApplySheathedTransform(UStaticMeshComponent* Equipmen
         // low"): the OG has the head at the hip and the handle reaching well above the opposite shoulder. Axes, maces
         // and hammers slide 25 cm up along their own line (about 18 cm up and 18 cm toward the other shoulder).
         constexpr double SlideUp = 25.0;
-        const FVector OldCentre = FVector(-Side * 14.0, 7.0, -8.0) - HeadDown * SlideUp + BodyRotationFor(HeadDown).RotateVector(Centre);
+        const FVector OldCentre = FVector(-Side * 14.0, 7.0 + BackPullY, -8.0) - HeadDown * SlideUp + BodyRotationFor(HeadDown).RotateVector(Centre);
         Equipment->SetRelativeRotation(Live.GetRotation().Inverse() * BodyRotation);
         Equipment->SetRelativeLocation(Live.InverseTransformVector(OldCentre - BodyRotation.RotateVector(Centre)));
+        return;
+    }
+    // Bulky/hunched races (Tauren, Orc/Troll/Undead/Draenei/Dwarf male): place back-sheathed staves,
+    // polearms and fishing poles in live character component space (+X left, +Y front, +Z up) just like
+    // 2H axes/swords above, so forward-hunched Stand poses never drive the staff straight into the hump.
+    if (bStaff && bBulkyBack && CharacterMesh && Equipment->GetStaticMesh())
+    {
+        const FBoxSphereBounds Bounds = Equipment->GetStaticMesh()->GetBounds();
+        const FVector Extent = Bounds.BoxExtent;
+        // For staves/polearms/fishing poles, the positive long axis points from grip to the ornate head/tip
+        // (e.g. Stave_2H_Long_A_01 has Bounds.Origin.Y = -24 because the lower shaft is longer than the curved head).
+        const FVector HeadLocal = Extent.Z > Extent.X && Extent.Z > Extent.Y ? FVector::UpVector :
+            (Extent.Y > Extent.X ? FVector::RightVector : FVector::ForwardVector);
+        FVector ThinLocal = FVector::ForwardVector; double Thinnest = Extent.X;
+        if (Extent.Y < Thinnest) { Thinnest = Extent.Y; ThinLocal = FVector::RightVector; }
+        if (Extent.Z < Thinnest) { Thinnest = Extent.Z; ThinLocal = FVector::UpVector; }
+
+        const FName SocketName = Equipment->GetAttachSocketName();
+        const FTransform Live = CharacterMesh->GetSocketTransform(SocketName, RTS_Component);
+        // Diagonal across the back: curved head over left shoulder (+X), lower shaft toward right hip (-X),
+        // tilted slightly backward (-Y) so both the upper head and lower butt clear the hunched back/hip cleanly.
+        const double TiltRad = FMath::DegreesToRadians(bTaurenBack ? 32.0 : 28.0);
+        const double BackSlopeRad = FMath::DegreesToRadians(bTaurenBack ? 12.0 : 8.0);
+        const FVector StaffTop = FVector(FMath::Sin(TiltRad), -FMath::Sin(BackSlopeRad), FMath::Cos(TiltRad)).GetSafeNormal();
+        const FVector ThinTarget(0.0, -1.0, 0.0); // ornament/curve faces outward behind the back
+        const FQuat Align = FQuat::FindBetweenNormals(HeadLocal, StaffTop);
+        const FVector ThinNow = Align.RotateVector(ThinLocal);
+        const double Twist = FMath::Atan2(
+            FVector::DotProduct(StaffTop, FVector::CrossProduct(ThinNow, ThinTarget)),
+            FVector::DotProduct(ThinNow, ThinTarget));
+        const FQuat BodyRotation = FQuat(StaffTop, Twist) * Align;
+
+        FVector PoleCentreWS = FVector::ZeroVector;
+        if (Equipment->ComponentHasTag(TEXT("WowSheathFishingPole")))
+        {
+            PoleCentreWS = BodyRotation.RotateVector(Bounds.Origin * Equipment->GetRelativeScale3D());
+        }
+        // Shift behind the back (-Y) and slightly up-left (+X, +Z) so the head sits over the left shoulder
+        // and the lower shaft crosses mid-back to the right hip, matching the original 3.3.5a Tauren sheath.
+        const FVector BackOffset = bTaurenBack ? FVector(8.0, -18.0, 12.0) : FVector(4.0, -10.0, 6.0);
+        Equipment->SetRelativeRotation(Live.GetRotation().Inverse() * BodyRotation);
+        Equipment->SetRelativeLocation(Live.InverseTransformVector(BackOffset - PoleCentreWS));
+        static TSet<const void*> LoggedBulkyStaff;
+        if (!LoggedBulkyStaff.Contains(Equipment))
+        {
+            LoggedBulkyStaff.Add(Equipment);
+            UE_LOG(LogWowEquip, Log, TEXT("BulkyBackStaff applied: tauren=%d socket=%s liveLoc=(%.1f,%.1f,%.1f) boundsOrig=(%.1f,%.1f,%.1f) ext=(%.1f,%.1f,%.1f)"),
+                bTaurenBack ? 1 : 0, *SocketName.ToString(),
+                Live.GetLocation().X, Live.GetLocation().Y, Live.GetLocation().Z,
+                Bounds.Origin.X, Bounds.Origin.Y, Bounds.Origin.Z,
+                Extent.X, Extent.Y, Extent.Z);
+        }
         return;
     }
     // Two-hand axes turn the cutting edge outward like swords (r250, Stefan: the blade faced in).
@@ -1284,16 +1339,19 @@ void FWowEquipmentManager::ApplySheathedTransform(UStaticMeshComponent* Equipmen
         Rotation *= FQuat(FVector::UpVector, PI);
         if (const UStaticMesh* Mesh = Equipment->GetStaticMesh()) PoleCentre = Mesh->GetBounds().Origin;
     }
+    // Hunched/bulky races (Tauren, Orc/Troll/Undead/Draenei/Dwarf male) lean forward at the upper back,
+    // so pulling a staff 10 cm forward into +Y shoved it straight into the hump/torso. Keep staves outside
+    // their back and tilt the top backward along the spine slope to match the original 3.3.5a client.
+    if (bStaff && bBulkyBack)
+    {
+        const float BackTiltDeg = bTaurenBack ? 14.0f : 8.0f;
+        const FQuat SocketRot = Socket.GetRotation();
+        const FQuat TiltBack(FVector::ForwardVector, FMath::DegreesToRadians(BackTiltDeg));
+        Rotation = SocketRot.Inverse() * TiltBack * SocketRot * Rotation;
+    }
     Equipment->SetRelativeRotation(Rotation);
-    // M2 forward is +X, converted to +Y in skeletal-mesh space. Keep the
-    // clearance bone-relative so it follows the chest during both idle and casting.
-    // The staff's authored socket already sits behind the torso. It only needs
-    // a small gap; the generic two-hand offset made it float away from the back.
-    // r304 (Stefan: 2H axe and fishing pole stand a hand's width off the back): the large-weapon
-    // and staff sockets are already behind the body, so pull them in (negative = toward the body).
-    // r313 (Stefan, polearm side view): polearms and 2H maces kept the old +15 cm generic offset and
-    // stood a hand's width off the back; they now sit as close as the 2H axes and swords.
-    const float Clearance = (bSword || bAxe) ? -7.0f : (bStaff ? -10.0f : -7.0f); // r305: OG staves lie flush on the back
+    const float StaffClearance = bTaurenBack ? 14.0f : (bBulkyBack ? 5.0f : -4.0f);
+    const float Clearance = (bSword || bAxe) ? (-7.0f - static_cast<float>(BackPullY)) : (bStaff ? StaffClearance : -7.0f);
     // r250 lowered swords and axes 16 cm; the too-high swords were really a wrong socket (fixed
     // in r248), and a normal two-hand sword then hung with its hilt mid-back (Stefan, r264).
     // Swords keep the authored height; axes stay 8 cm lower.

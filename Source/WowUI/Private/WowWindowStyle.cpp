@@ -278,7 +278,7 @@ int32 SWowTooltipFrame::OnPaint(const FPaintArgs& Args, const FGeometry& G,
         const float Inset = bEdges ? FMath::Min(4.f, FMath::Min(Size.X, Size.Y) * .25f) : 0.f;
         FSlateDrawElement::MakeBox(Out, Layer, G.ToPaintGeometry(FVector2f(FMath::Max(0.f, Size.X - 2.f * Inset),
             FMath::Max(0.f, Size.Y - 2.f * Inset)), FSlateLayoutTransform(FVector2f(Inset, Inset))), Background,
-            ESlateDrawEffect::None, FWowWindowStyle::TooltipBackgroundColor() * Style.GetColorAndOpacityTint());
+            ESlateDrawEffect::None, WowColor::FromWow(0.09f, 0.09f, 0.19f, 0.90f) * Style.GetColorAndOpacityTint());
     }
     const int32 Top = SBorder::OnPaint(Args,G,Clip,Out,Layer + 1,Style,bParentEnabled);
     if (!FWowWindowStyle::HasTooltipBorder()) return Top;

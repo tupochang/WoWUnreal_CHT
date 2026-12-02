@@ -1082,7 +1082,26 @@ AActor* FWowCharacterBuilder::SpawnCharacter(UWorld* World, FMpqManager* Mpq, FW
     Cust.Gender = static_cast<uint32>(Gender);
     UTexture2D* CompositeTex = FWowCharacterTexture::BuildCompositeTexture(Mpq, Cache, Cust);
 
-    return SpawnM2Actor(World, Mpq, Cache, ModelPath, Location, Rotation, 1.0f, CompositeTex, &Cust);
+    AActor* Actor = SpawnM2Actor(World, Mpq, Cache, ModelPath, Location, Rotation, 1.0f, CompositeTex, &Cust);
+    if (Actor)
+    {
+        if (USkeletalMeshComponent* MeshComp = Actor->FindComponentByClass<USkeletalMeshComponent>())
+        {
+            FString NormPath = ModelPath.ToLower();
+            NormPath.ReplaceInline(TEXT("/"), TEXT("\\"));
+            if (NormPath.Contains(TEXT("tauren")))
+            {
+                MeshComp->ComponentTags.AddUnique(TEXT("WowBackSheathTauren"));
+            }
+            else if (NormPath.Contains(TEXT("orcmale")) || NormPath.Contains(TEXT("trollmale"))
+                || NormPath.Contains(TEXT("scourgemale")) || NormPath.Contains(TEXT("draeneimale"))
+                || NormPath.Contains(TEXT("dwarfmale")))
+            {
+                MeshComp->ComponentTags.AddUnique(TEXT("WowBackSheathBulky"));
+            }
+        }
+    }
+    return Actor;
 }
 
 namespace
@@ -1303,6 +1322,22 @@ AActor* FWowCharacterBuilder::SpawnCharacterWithEquipment(UWorld* World, FMpqMan
         bHD ? &HD.Textures : nullptr, Params.bLoadAnimationsOnDemand, 0, bHD ? &HD.Geosets : nullptr);
     if (!Actor) return nullptr;
 
+    if (USkeletalMeshComponent* BaseMeshComp = Actor->FindComponentByClass<USkeletalMeshComponent>())
+    {
+        FString BaseNormPath = ModelPath.ToLower();
+        BaseNormPath.ReplaceInline(TEXT("/"), TEXT("\\"));
+        if (BaseNormPath.Contains(TEXT("tauren")))
+        {
+            BaseMeshComp->ComponentTags.AddUnique(TEXT("WowBackSheathTauren"));
+        }
+        else if (BaseNormPath.Contains(TEXT("orcmale")) || BaseNormPath.Contains(TEXT("trollmale"))
+            || BaseNormPath.Contains(TEXT("scourgemale")) || BaseNormPath.Contains(TEXT("draeneimale"))
+            || BaseNormPath.Contains(TEXT("dwarfmale")))
+        {
+            BaseMeshComp->ComponentTags.AddUnique(TEXT("WowBackSheathBulky"));
+        }
+    }
+
     if (bAsyncAtlas)
     {
         FWowCharacterTexture::BeginAsyncWork();
@@ -1342,6 +1377,16 @@ AActor* FWowCharacterBuilder::SpawnCharacterWithEquipment(UWorld* World, FMpqMan
             // Get the character's M2 data for attachment point bone lookup
             FString NormPath = ModelPath.ToLower();
             NormPath.ReplaceInline(TEXT("/"), TEXT("\\"));
+            if (NormPath.Contains(TEXT("tauren")))
+            {
+                MeshComp->ComponentTags.AddUnique(TEXT("WowBackSheathTauren"));
+            }
+            else if (NormPath.Contains(TEXT("orcmale")) || NormPath.Contains(TEXT("trollmale"))
+                || NormPath.Contains(TEXT("scourgemale")) || NormPath.Contains(TEXT("draeneimale"))
+                || NormPath.Contains(TEXT("dwarfmale")))
+            {
+                MeshComp->ComponentTags.AddUnique(TEXT("WowBackSheathBulky"));
+            }
 
             TSharedPtr<FM2Data> CharM2;
             {
