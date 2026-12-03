@@ -2263,9 +2263,51 @@ static int L_CastSpell(lua_State* L)
 
 static int L_GetSpellInfo(lua_State* L)
 {
-    // GetSpellInfo(spellId) → name, rank, icon, castTime, minRange, maxRange
-    const uint32 SpellId = ResolveSpellArgument(L);
-    const FSpellDbcEntry* SpellEntry = FDbcStore::Get().Spells().GetById(SpellId);
+    // GetSpellInfo(spellId | spellName [, rank]) → name, rank, icon, cost, isFunnel, powerType, castTime, minRange, maxRange
+    // Real WoW 3.3.5a accepts either a numeric spellId (or spellbook slot + bookType) OR a spell name string
+    // (used by Decursive and other addons to check if the player knows a spell by name).
+    uint32 SpellId = 0;
+    if (lua_type(L, 1) == LUA_TNUMBER)
+    {
+        SpellId = ResolveSpellArgument(L);
+    }
+    else if (lua_type(L, 1) == LUA_TSTRING)
+    {
+        const char* StrArg = lua_tostring(L, 1);
+        // Check if it's a numeric string first (e.g. "12345")
+        char* EndPtr = nullptr;
+        const unsigned long ParsedNum = StrArg ? strtoul(StrArg, &EndPtr, 10) : 0;
+        if (StrArg && StrArg[0] != '\0' && EndPtr && *EndPtr == '\0')
+        {
+            SpellId = static_cast<uint32>(ParsedNum);
+        }
+        else if (StrArg && StrArg[0] != '\0')
+        {
+            FString NameStr = UTF8_TO_TCHAR(StrArg);
+            int32 ParenIdx = INDEX_NONE;
+            if (NameStr.FindChar(TEXT('('), ParenIdx))
+            {
+                NameStr.LeftInline(ParenIdx);
+                NameStr.TrimEndInline();
+            }
+            if (FWowLuaContext* Ctx = WowLuaApi::GetContext(L); Ctx && Ctx->ConnectionManager)
+            {
+                const FWowPacketHandler& Handler = Ctx->ConnectionManager->PacketHandler;
+                const FSpellDbc& Spells = FDbcStore::Get().Spells();
+                for (uint32 KnownId : Handler.KnownSpells)
+                {
+                    if (const FSpellDbcEntry* Entry = Spells.GetById(KnownId))
+                    {
+                        if (Entry->SpellName.Equals(NameStr, ESearchCase::IgnoreCase))
+                        {
+                            SpellId = KnownId;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    const FSpellDbcEntry* SpellEntry = SpellId ? FDbcStore::Get().Spells().GetById(SpellId) : nullptr;
     if (SpellEntry)
     {
         lua_pushstring(L, TCHAR_TO_UTF8(*SpellEntry->SpellName));  // name
@@ -4531,11 +4573,24 @@ static int L_GetAddOnMetadata(lua_State* L)
 
 static int L_IsAddOnLoaded(lua_State* L)
 {
-    const char* AddonName = luaL_checkstring(L, 1);
-    FString AddonNameStr = UTF8_TO_TCHAR(AddonName);
+    FString AddonNameStr;
+    if (lua_type(L, 1) == LUA_TNUMBER)
+    {
+        const int32 Index = static_cast<int32>(lua_tonumber(L, 1)) - 1;
+        if (LoadedAddonNamesByIndex.IsValidIndex(Index))
+        {
+            AddonNameStr = LoadedAddonNamesByIndex[Index];
+        }
+    }
+    else if (const char* AddonName = lua_tostring(L, 1))
+    {
+        AddonNameStr = UTF8_TO_TCHAR(AddonName);
+    }
 
-    lua_pushboolean(L, RuntimeLoadedAddons.Contains(AddonNameStr.ToLower()) ? 1 : 0);
-    return 1;
+    const bool bLoaded = !AddonNameStr.IsEmpty() && RuntimeLoadedAddons.Contains(AddonNameStr.ToLower());
+    lua_pushboolean(L, bLoaded ? 1 : 0);
+    lua_pushboolean(L, bLoaded ? 1 : 0);
+    return 2;
 }
 static int L_LoadAddOn(lua_State* L)
 {
@@ -6147,6 +6202,12 @@ void WowLuaApi::RegisterStubs(lua_State* L)
     lua_register(L, "UnitRace", L_UnitRace);
     lua_register(L, "UnitIsDead", L_UnitIsDead);
     lua_register(L, "UnitIsDeadOrGhost", L_UnitIsDeadOrGhost);
+    lua_register(L, "UnitIsFeignDeath", [](lua_State* L2) -> int {
+        FWowEntity* Entity = ResolveUnit(L2);
+        const bool bFeign = Entity && ((Entity->GetField(UnitField::FLAGS_2) & 0x00000001u) != 0);
+        if (bFeign) lua_pushboolean(L2, 1); else lua_pushnil(L2);
+        return 1;
+    });
     lua_register(L, "UnitIsPlayer", L_UnitIsPlayer);
     lua_register(L, "UnitIsFriend", L_UnitIsFriend);
     lua_register(L, "UnitIsEnemy", L_UnitIsEnemy);
@@ -6701,6 +6762,12 @@ void WowLuaApi::RegisterStubs(lua_State* L)
     lua_pop(L, 1);
     if (bNoMemoryUsage)
         lua_register(L, "GetAddOnMemoryUsage", [](lua_State* L2) -> int { lua_pushnumber(L2, 0); return 1; });
+    // CPU profiling APIs used by RaidAlerter and performance monitors.
+    lua_register(L, "UpdateAddOnCPUUsage", [](lua_State*) -> int { return 0; });
+    lua_register(L, "GetAddOnCPUUsage", [](lua_State* L2) -> int { lua_pushnumber(L2, 0); return 1; });
+    lua_register(L, "GetFunctionCPUUsage", [](lua_State* L2) -> int { lua_pushnumber(L2, 0); lua_pushnumber(L2, 0); return 2; });
+    lua_register(L, "GetFrameCPUUsage", [](lua_State* L2) -> int { lua_pushnumber(L2, 0); lua_pushnumber(L2, 0); return 2; });
+    lua_register(L, "ResetCPUUsage", [](lua_State*) -> int { return 0; });
     lua_register(L, "GetMouseFocus", [](lua_State* L2) -> int {
         if(auto* Ctx=WowLuaApi::GetContext(L2);Ctx && Ctx->FrameManager)
         {

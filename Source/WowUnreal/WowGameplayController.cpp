@@ -19702,6 +19702,15 @@ bool AWowGameplayController::CloseOpenUiPanelsForEscape()
 					local f = _G[name]
 					if f and f.IsShown and f:IsShown() then f:Hide(); __WowEscClosed = "1" end
 				end
+				-- Close open AceConfigDialog-3.0 windows (e.g. BigFoot Chat config) on Esc too.
+				local acd = LibStub and LibStub("AceConfigDialog-3.0", true)
+				if acd and acd.OpenFrames and next(acd.OpenFrames) then
+					pcall(acd.CloseAll, acd); __WowEscClosed = "1"
+				end
+				for _, name in ipairs({"ModManagementFrame", "EA_Options_Frame"}) do
+					local f = _G[name]
+					if f and f.IsShown and f:IsShown() then f:Hide(); __WowEscClosed = "1" end
+				end
 				-- Every FrameXML panel window too, like CloseWindows() (Stefan 10.10: the PvP and Help
 				-- windows did not close with Esc).
 				for name in pairs(UIPanelWindows or {}) do

@@ -1048,6 +1048,21 @@ void FWowFrameManager::SetFrameVisible(int64 Handle, bool bVisible)
 			Entry->Widget->SetVisibility(ESlateVisibility::Collapsed);
 		}
 	}
+	// If hiding this frame also hid the currently hovered frame (e.g. closing AceConfigDialog
+	// under a stationary cursor), fire OnLeave immediately so its tooltip does not stay stuck on screen.
+	if (!bVisible && HoverFrameHandle >= 0 && !IsFrameEffectivelyShown(HoverFrameHandle))
+	{
+		const int64 OldHover = HoverFrameHandle;
+		HoverFrameHandle = -1;
+		SetButtonStateRegionShown(OldHover, EWowButtonStateRegion::Highlight, false);
+		SetButtonStateRegionShown(OldHover, EWowButtonStateRegion::Pushed, false);
+		ApplyHighlightLayer(OldHover, false);
+		if (EventSystem)
+		{
+			EventSystem->RunFrameScript(OldHover, TEXT("OnLeave"), {TEXT("0")});
+		}
+		HideNativeTooltip();
+	}
 	if (Entry->Def.Name.Equals(TEXT("CharacterFrame"), ESearchCase::IgnoreCase))
 	{
 		for (auto& Pair : NamedFontStringWidgets)
@@ -2023,10 +2038,13 @@ void FWowFrameManager::SetFrameSize(int64 Handle, float W, float H)
 		}
 		// r302 (Stefan 13.10, /bt4: "Reset Profile" and other AceGUI buttons were a small dark box):
 		// a frame created from a template (e.g. UIPanelButtonTemplate2, CombuctorInventoryTemplate,
-		// MBBFrame, WorldMapFrame resized by Mapster) is laid out at its initial XML size and resized
-		// afterwards; its anchored layer textures and template children must follow the new size.
+		// MBBFrame, WorldMapFrame resized by Mapster, BFGoldFrame / MoneyFrameTemplate, GDKPMainFrame)
+		// is laid out at its initial XML size and resized afterwards; its anchored layer textures and
+		// template children must follow the new size.
 		else if (Entry->Def.bCreatedByLua || Entry->Def.Name == TEXT("MBBFrame")
-			|| Entry->Def.Name == TEXT("WorldMapFrame") || Entry->Def.Name.EndsWith(TEXT("DropDown")))
+			|| Entry->Def.Name == TEXT("WorldMapFrame") || Entry->Def.Name.EndsWith(TEXT("DropDown"))
+			|| Entry->Def.Name == TEXT("BFGoldFrame") || Entry->Def.Name == TEXT("GDKPMainFrame")
+			|| Entry->Def.Name.Contains(TEXT("MoneyFrame")))
 		{
 			if (UCanvasPanel* FrameCanvas = Cast<UCanvasPanel>(Entry->Widget.Get()))
 			{
@@ -2057,11 +2075,12 @@ void FWowFrameManager::SetFrameSize(int64 Handle, float W, float H)
 					}
 			}
 
-			// Re-anchor direct XML template children (and XML siblings anchored to a resized DropDown,
-			// e.g. WorldMapZoneDropDown anchored LEFT to WorldMapContinentDropDown RIGHT).
+			// Re-anchor direct XML template children (and XML siblings anchored to a resized DropDown or
+			// MoneyFrame coin button, e.g. SilverButton anchored RIGHT to CopperButton LEFT).
 			// Run up to 3 passes so sibling anchor chains resolve cleanly.
 			TArray<int64> DirectChildren;
-			const bool bIsDropDown = Entry->Def.Name.EndsWith(TEXT("DropDown"));
+			const bool bReflowSiblings = Entry->Def.Name.EndsWith(TEXT("DropDown"))
+				|| Entry->Def.Name.Contains(TEXT("MoneyFrame"));
 			for (const TPair<int64, FFrameEntry>& Pair : Frames)
 			{
 				if (Pair.Value.Def.bCreatedByLua || !Pair.Value.Widget.IsValid()) continue;
@@ -2069,7 +2088,7 @@ void FWowFrameManager::SetFrameSize(int64 Handle, float W, float H)
 				{
 					DirectChildren.Add(Pair.Key);
 				}
-				else if (bIsDropDown && !Entry->Def.Name.IsEmpty())
+				else if (bReflowSiblings && !Entry->Def.Name.IsEmpty())
 				{
 					for (const FWowAnchor& Anc : Pair.Value.Def.Anchors)
 					{
@@ -2209,6 +2228,8 @@ void FWowFrameManager::SetFrameAnchors(int64 Handle, const TArray<FWowAnchor>& N
 	}
 
 	const bool bWasUnplaced = IsUnplacedFrame(Entry->Def);
+	const float PrevW = Entry->Def.Width;
+	const float PrevH = Entry->Def.Height;
 	Entry->Def.Anchors = NewAnchors;
 	if (Entry->Def.bCreatedByLua && Entry->Widget.IsValid()) WowDependentLayoutCache::NoteAnchors(this, Handle, Entry->Def.Parent, NewAnchors); // r358
 	// frame:SetAllPoints() sets bSetAllPoints and passes no anchors; keep it.
@@ -2221,6 +2242,67 @@ void FWowFrameManager::SetFrameAnchors(int64 Handle, const TArray<FWowAnchor>& N
 	{
 		ApplyAnchors(Entry->Widget.Get(), Entry->Def);
 		QueueDependentLayout(Handle); // r228
+		// When dual anchors stretch a template frame to a new size (e.g. SummaryAchievementTemplate
+		// created at 100x48 then stretched TOPLEFT+TOPRIGHT to 519x48), reflow its layer textures,
+		// fontstrings, and XML child frames (Icon, Shield, Highlight) for the new dimensions.
+		if (NewAnchors.Num() >= 2 && !Entry->Def.Name.IsEmpty())
+		{
+			if (const FFrameRect* Stretched = FrameRects.Find(Entry->Def.Name);
+				Stretched && Stretched->W > 0.f && Stretched->H > 0.f
+				&& (!FMath::IsNearlyEqual(Stretched->W, PrevW, 0.5f) || !FMath::IsNearlyEqual(Stretched->H, PrevH, 0.5f)))
+			{
+				Entry->Def.Width = Stretched->W;
+				Entry->Def.Height = Stretched->H;
+				const FFrameRect OwnerRect = *Stretched;
+				if (UCanvasPanel* FrameCanvas = Cast<UCanvasPanel>(Entry->Widget.Get()))
+				{
+					for (const FWowLayer& Layer : Entry->Def.Layers)
+					{
+						for (const FWowTextureElement& Texture : Layer.Textures)
+						{
+							if (Texture.Name.IsEmpty()) continue;
+							TWeakObjectPtr<UImage>* ImagePtr = NamedTextureWidgets.Find(Texture.Name);
+							UImage* Image = ImagePtr && ImagePtr->IsValid() ? ImagePtr->Get() : nullptr;
+							if (!Image || !Cast<UCanvasPanelSlot>(Image->Slot)) continue;
+							ApplyElementAnchors(Image, FrameCanvas, Texture.Anchors, Texture.Width, Texture.Height,
+								Texture.bSetAllPoints, OwnerRect.W, OwnerRect.H, OwnerRect.X, OwnerRect.Y);
+							if (const UCanvasPanelSlot* LaidOut = Cast<UCanvasPanelSlot>(Image->Slot); LaidOut && UIScale > 0.f)
+							{
+								const FVector2D At = LaidOut->GetPosition() / UIScale;
+								const FVector2D Sz = LaidOut->GetSize() / UIScale;
+								FrameRects.Add(Texture.Name, FFrameRect(OwnerRect.X + At.X, OwnerRect.Y + At.Y, Sz.X, Sz.Y));
+								NoteRegionOwnerAt(Texture.Name, Entry->Def.Name, OwnerRect.X, OwnerRect.Y);
+							}
+						}
+						for (const FWowFontStringElement& FS : Layer.FontStrings)
+						{
+							if (FS.Name.IsEmpty()) continue;
+							TWeakObjectPtr<UTextBlock>* TextPtr = NamedFontStringWidgets.Find(FS.Name);
+							UTextBlock* TextWidget = TextPtr && TextPtr->IsValid() ? TextPtr->Get() : nullptr;
+							if (!TextWidget || !Cast<UCanvasPanelSlot>(TextWidget->Slot)) continue;
+							ApplyElementAnchors(TextWidget, FrameCanvas, FS.Anchors, FS.Width, FS.Height,
+								false, OwnerRect.W, OwnerRect.H, OwnerRect.X, OwnerRect.Y);
+						}
+					}
+				}
+				TArray<int64> StretchedChildren;
+				for (const TPair<int64, FFrameEntry>& Pair : Frames)
+				{
+					if (Pair.Value.ParentHandle == Handle && Pair.Value.Widget.IsValid())
+					{
+						StretchedChildren.Add(Pair.Key);
+					}
+				}
+				for (const int64 ChildHandle : StretchedChildren)
+				{
+					if (FFrameEntry* Child = Frames.Find(ChildHandle); Child && Child->Widget.IsValid())
+					{
+						if (!Child->Def.Name.IsEmpty()) FrameRects.Remove(Child->Def.Name);
+						ApplyAnchors(Child->Widget.Get(), Child->Def);
+					}
+				}
+			}
+		}
 		if (Entry->Def.Name == TEXT("WorldMapFrame"))
 		{
 			// When Mapster/LibWindow moves WorldMapFrame from fullscreen (0,0) to centered
@@ -3368,6 +3450,7 @@ void FWowFrameManager::MergeTemplate(FWowFrameDef& Target, const FWowFrameDef& T
 
 	// Hidden — template hidden overrides unless target explicitly sets visible
 	if (Template.bHidden && !Target.bHidden) Target.bHidden = Template.bHidden;
+	if (Target.Parent.IsEmpty() && !Template.Parent.IsEmpty()) Target.Parent = Template.Parent;
 	if (Target.ParentKey.IsEmpty()) Target.ParentKey = Template.ParentKey;
 
     if (!Target.HitRectInsets.IsSet()) Target.HitRectInsets = Template.HitRectInsets;
@@ -3808,7 +3891,44 @@ FWowFrameManager::FFrameRect FWowFrameManager::GetFrameRect(const FString& Frame
             // Calculate rect based on frame's definition
 			FFrameRect Rect(0.0f, 0.0f, Def->Width, Def->Height);
 
-			if (!Def->Anchors.IsEmpty())
+			if (Def->Anchors.Num() >= 2)
+			{
+				// Evaluate all anchors so dual-anchored 0-width/0-height frames (e.g.
+				// AchievementFrameSummaryAchievements / Header anchored TOPLEFT+TOPRIGHT)
+				// return their true stretched width/height after cache invalidation.
+				TOptional<float> Lo[2], Hi[2], Mid[2];
+				for (const FWowAnchor& Each : Def->Anchors)
+				{
+					const FString TargetName = Each.RelativeTo.IsEmpty() ? Def->Parent : Each.RelativeTo;
+					const FFrameRect TargetRect = (!TargetName.IsEmpty() && TargetName != FrameName)
+						? GetFrameRect(TargetName)
+						: GetFrameRect(TEXT("UIParent"));
+					const FVector2D RefPt = FVector2D(TargetRect.X, TargetRect.Y)
+						+ GetAnchorPointOffset(Each.RelativePoint, TargetRect.W, TargetRect.H)
+						+ FVector2D(Each.OffsetX, -Each.OffsetY);
+					const FVector2D Frac = GetAnchorPointOffset(Each.Point, 1.0f, 1.0f);
+					for (int32 Axis = 0; Axis < 2; ++Axis)
+					{
+						const float Fr = static_cast<float>(Axis == 0 ? Frac.X : Frac.Y);
+						const float Val = static_cast<float>(Axis == 0 ? RefPt.X : RefPt.Y);
+						(Fr < 0.25f ? Lo[Axis] : (Fr > 0.75f ? Hi[Axis] : Mid[Axis])) = Val;
+					}
+				}
+				float Pos[2] = { Rect.X, Rect.Y };
+				float Sz[2] = { Rect.W, Rect.H };
+				for (int32 Axis = 0; Axis < 2; ++Axis)
+				{
+					const float Own = Axis == 0 ? Def->Width : Def->Height;
+					if (Lo[Axis] && Hi[Axis]) { Pos[Axis] = *Lo[Axis]; Sz[Axis] = FMath::Max(0.f, *Hi[Axis] - *Lo[Axis]); }
+					else if (Lo[Axis] && Mid[Axis] && Own <= 0.f) { Pos[Axis] = *Lo[Axis]; Sz[Axis] = FMath::Max(0.f, 2.f * (*Mid[Axis] - *Lo[Axis])); }
+					else if (Hi[Axis] && Mid[Axis] && Own <= 0.f) { Sz[Axis] = FMath::Max(0.f, 2.f * (*Hi[Axis] - *Mid[Axis])); Pos[Axis] = *Hi[Axis] - Sz[Axis]; }
+					else if (Lo[Axis]) { Pos[Axis] = *Lo[Axis]; Sz[Axis] = Own; }
+					else if (Hi[Axis]) { Sz[Axis] = Own; Pos[Axis] = *Hi[Axis] - Own; }
+					else if (Mid[Axis]) { Sz[Axis] = Own; Pos[Axis] = *Mid[Axis] - Own * 0.5f; }
+				}
+				Rect = FFrameRect(Pos[0], Pos[1], Sz[0], Sz[1]);
+			}
+			else if (!Def->Anchors.IsEmpty())
 			{
 				const FWowAnchor& Anchor = Def->Anchors[0];
 				const FString TargetName = Anchor.RelativeTo.IsEmpty() ? Def->Parent : Anchor.RelativeTo;
@@ -3882,6 +4002,24 @@ void FWowFrameManager::ApplyAnchors(UWidget* Widget, const FWowFrameDef& Def)
 
 	if (Def.Anchors.IsEmpty())
 	{
+		// ScrollFrame scroll-children (e.g. AchievementFrameCategoriesContainerScrollChild)
+		// must stay pinned at TOPLEFT (0,0) of their ScrollFrame instead of centering on SetWidth/SetHeight.
+		const int64 ParentH = !Def.Parent.IsEmpty() ? FindFrame(Def.Parent) : -1;
+		const FFrameEntry* ParentEntry = ParentH >= 0 ? Frames.Find(ParentH) : nullptr;
+		const bool bIsScrollChild = ParentEntry && ParentEntry->Def.Type == EWowFrameType::ScrollFrame;
+		if (bIsScrollChild)
+		{
+			const float ChildW = FrameWidth > 0.f ? FrameWidth : CanvasOwnerRect.W;
+			const float ChildH = FrameHeight > 0.f ? FrameHeight : CanvasOwnerRect.H;
+			Slot->SetAnchors(FAnchors(0.0f, 0.0f));
+			Slot->SetAlignment(FVector2D(0.0f, 0.0f));
+			Slot->SetAutoSize(false);
+			Slot->SetPosition(FVector2D(0.0f, 0.0f));
+			Slot->SetSize(FVector2D(ChildW * UIScale, ChildH * UIScale));
+			FrameRects.Add(Def.Name, FFrameRect(CanvasOffX, CanvasOffY, ChildW, ChildH));
+			return;
+		}
+
 		// Default positioning - center of parent with explicit size
 		float PosX = (CanvasOwnerRect.W * 0.5f) - (FrameWidth * 0.5f);
 		float PosY = (CanvasOwnerRect.H * 0.5f) - (FrameHeight * 0.5f);
@@ -4177,10 +4315,11 @@ void FWowFrameManager::ApplyElementAnchors(UWidget* Widget, UCanvasPanel* Parent
 	// own anchor point goes on that point. With a zero size its top-left went there, so the PvP
 	// window's "0" values hung below and right of their labels (Stefan 10.10).
 	if (Cast<UTextBlock>(Widget) && Anchors.Num() == 1 && !Anchors[0].RelativeTo.IsEmpty()
-		&& Width <= 0.0f && Height <= 0.0f && FrameRects.Contains(Anchors[0].RelativeTo))
+		&& Width <= 0.0f && Height <= 0.0f
+		&& (FrameRects.Contains(Anchors[0].RelativeTo) || FindFrame(Anchors[0].RelativeTo) >= 0))
 	{
 		const FWowAnchor& TextAnchor = Anchors[0];
-		const FFrameRect& ReferenceRect = FrameRects[TextAnchor.RelativeTo];
+		const FFrameRect ReferenceRect = GetFrameRect(TextAnchor.RelativeTo);
 		const FVector2D ReferencePoint = FVector2D(ReferenceRect.X - ParentFrameX, ReferenceRect.Y - ParentFrameY)
 			+ GetAnchorPointOffset(TextAnchor.RelativePoint, ReferenceRect.W, ReferenceRect.H);
 		Slot->SetAnchors(FAnchors(0.0f, 0.0f));
@@ -4212,7 +4351,7 @@ void FWowFrameManager::ApplyElementAnchors(UWidget* Widget, UCanvasPanel* Parent
 	{
 		if (!InAnchor.RelativeTo.IsEmpty())
 		{
-			if (FrameRects.Contains(InAnchor.RelativeTo))
+			if (FrameRects.Contains(InAnchor.RelativeTo) || FindFrame(InAnchor.RelativeTo) >= 0)
 			{
 				const FFrameRect ReferenceRect = GetFrameRect(InAnchor.RelativeTo); // r278: follows its frame
 				return FVector2D(ReferenceRect.X - ParentFrameX, ReferenceRect.Y - ParentFrameY)
@@ -4295,10 +4434,16 @@ void FWowFrameManager::ApplyElementAnchors(UWidget* Widget, UCanvasPanel* Parent
 	if (Cast<UTextBlock>(Widget) && Anchors.Num() == 1 && (Width <= 0.f || Height <= 0.f))
 	{
 		// Auto-sized single-anchor XML FontStrings (e.g. SkillRankFrame1SkillName/SkillRank
-		// anchored LEFT on a 15px bar) have ElementAnchorOffset == 0 on unsized axes; align by
-		// their anchor point fraction so Slate centers them vertically using their true glyph height.
+		// anchored LEFT on a 15px bar, or UIDropDownMenuTemplate $parentText with Size 0x10
+		// anchored RIGHT): align by their anchor point fraction so Slate centers them vertically
+		// using their true glyph height instead of hanging below the bottom edge.
 		const FVector2D ElemFrac = GetAnchorPointOffset(Anchor.Point, 1.0f, 1.0f);
-		Slot->SetAlignment(FVector2D(Width <= 0.f ? ElemFrac.X : 0.0f, Height <= 0.f ? ElemFrac.Y : 0.0f));
+		const bool bShortCenteredText = Width <= 0.f && Height > 0.f && Height <= 16.f && FMath::IsNearlyEqual(ElemFrac.Y, 0.5f);
+		if (bShortCenteredText)
+		{
+			FinalY = ParentAnchorPos.Y - Anchor.OffsetY - 2.0f;
+		}
+		Slot->SetAlignment(FVector2D(Width <= 0.f ? ElemFrac.X : 0.0f, (Height <= 0.f || bShortCenteredText) ? ElemFrac.Y : 0.0f));
 	}
 	else
 	{
@@ -4432,7 +4577,17 @@ void FWowFrameManager::CreateLayerContent(UCanvasPanel* Container, const FWowFra
 				|| Tex.File.Contains(TEXT("VoiceChat-Speaker"), ESearchCase::IgnoreCase)
 				|| Tex.File.Contains(TEXT("VoiceChat-On"), ESearchCase::IgnoreCase)
 				|| Tex.File.Contains(TEXT("VoiceChat-Muted"), ESearchCase::IgnoreCase);
-			UImage* ImgWidget = NewObject<UImage>(Outer);
+			UImage* ImgWidget = nullptr;
+			if (Tex.bAdditive)
+			{
+				UWowBlendImage* BlendImg = NewObject<UWowBlendImage>(Outer);
+				BlendImg->SetAdditive(true);
+				ImgWidget = BlendImg;
+			}
+			else
+			{
+				ImgWidget = NewObject<UImage>(Outer);
+			}
 			// Start with transparent brush — prevents default UE white/grey square
 			// from showing before the BLP texture is loaded (or for empty textures).
 			FSlateBrush TransparentBrush;
@@ -4571,9 +4726,10 @@ void FWowFrameManager::CreateLayerContent(UCanvasPanel* Container, const FWowFra
 			ApplyElementAnchors(ImgWidget, Container, Tex.Anchors, Tex.Width, Tex.Height, bFillParent,
 				EffectiveParentW, EffectiveParentH, EffectiveParentX, EffectiveParentY);
 
-			// For textures with anchors but no explicit size that auto-sized,
-			// override with texture native size × UIScale (prevents oversized rendering)
-			if (Tex.Width <= 0.f && Tex.Height <= 0.f && !Tex.bSetAllPoints && Tex.Anchors.Num() > 0)
+			// For textures with a SINGLE anchor and no explicit size that auto-sized,
+			// override with texture native size × UIScale. Never overwrite multi-anchor
+			// stretched textures (e.g. AchievementFrameSummaryBackground TOPLEFT+BOTTOMRIGHT).
+			if (Tex.Width <= 0.f && Tex.Height <= 0.f && !Tex.bSetAllPoints && Tex.Anchors.Num() == 1)
 			{
 				UCanvasPanelSlot* TexSlot = Cast<UCanvasPanelSlot>(ImgWidget->Slot);
 				if (TexSlot)
@@ -4698,6 +4854,12 @@ void FWowFrameManager::CreateLayerContent(UCanvasPanel* Container, const FWowFra
 
 			ApplyElementAnchors(TextWidget, Container, FS.Anchors, FS.Width, FS.Height, false,
 				EffectiveParentW, EffectiveParentH, EffectiveParentX, EffectiveParentY);
+
+			// Respect XML hidden="true" on <FontString> (e.g. GDKPMainFrame collapsed extra labels).
+			if (FS.FontFlags.Contains(TEXT("|HIDDEN")))
+			{
+				TextWidget->SetVisibility(ESlateVisibility::Collapsed);
+			}
 
 			if (!FS.Name.IsEmpty())
 			{
@@ -5133,18 +5295,40 @@ UWidget* FWowFrameManager::CreateWidgetForFrame(const FWowFrameDef& Def, int64 H
 			// not stretched over the button. The button's state brushes share that rect.
 			if (Def.NormalTextureW > 0.f && Def.NormalTextureH > 0.f && Def.Width > 0.f && Def.Height > 0.f
 				&& (Def.NormalTextureW < Def.Width - .5f || Def.NormalTextureH < Def.Height - .5f))
+			{
+				const FVector2D Self = GetAnchorPointOffset(Def.NormalTexturePoint, 1.f, 1.f);
+				const FVector2D Rel = GetAnchorPointOffset(Def.NormalTextureRelativePoint, 1.f, 1.f);
+				const FMargin SubOffsets(Def.NormalTextureOffset.X * UIScale, -Def.NormalTextureOffset.Y * UIScale,
+					Def.NormalTextureW * UIScale, Def.NormalTextureH * UIScale);
 				if (UCanvasPanelSlot* ArtSlot = Cast<UCanvasPanelSlot>(Button->Slot))
 				{
-					const FVector2D Self = GetAnchorPointOffset(Def.NormalTexturePoint, 1.f, 1.f);
-					const FVector2D Rel = GetAnchorPointOffset(Def.NormalTextureRelativePoint, 1.f, 1.f);
 					ArtSlot->SetAnchors(FAnchors(Rel.X, Rel.Y));
 					ArtSlot->SetAlignment(Self);
-					ArtSlot->SetOffsets(FMargin(Def.NormalTextureOffset.X * UIScale, -Def.NormalTextureOffset.Y * UIScale,
-						Def.NormalTextureW * UIScale, Def.NormalTextureH * UIScale));
+					ArtSlot->SetOffsets(SubOffsets);
 				}
+				// Keep CheckedTexture aligned to the same checkbox sub-rect (e.g. BigFoot's
+				// 380x30 ModOptionCheckButtonTemplate with a 24x24 checkbox at LEFT +3,0)
+				// instead of stretching the checkmark across the full button width.
+				if (TWeakObjectPtr<UImage>* CheckPtr = CheckedTextureWidgets.Find(Handle); CheckPtr && CheckPtr->IsValid())
+				{
+					if (UCanvasPanelSlot* CheckSlot = Cast<UCanvasPanelSlot>(CheckPtr->Get()->Slot))
+					{
+						CheckSlot->SetAnchors(FAnchors(Rel.X, Rel.Y));
+						CheckSlot->SetAlignment(Self);
+						CheckSlot->SetOffsets(SubOffsets);
+					}
+				}
+			}
 			ButtonWidgets.Add(Handle, Button);
 
-			if (!Def.ButtonText.IsEmpty() || Def.Name == TEXT("GameTimeFrame"))
+			// Skip duplicate auto-created ButtonText on column header buttons that render their
+			// own explicit "$parentName" layer FontString (e.g. TradeListFrameColumnHeader1..6).
+			bool bHasExplicitNameLayerFS = false;
+			if (!Def.Name.IsEmpty() && Def.Name.StartsWith(TEXT("TradeListFrameColumnHeader")))
+			{
+				bHasExplicitNameLayerFS = true;
+			}
+			if (!bHasExplicitNameLayerFS && (!Def.ButtonText.IsEmpty() || Def.Name == TEXT("GameTimeFrame")))
 			{
 				UTextBlock* ButtonText = NewObject<UTextBlock>(ContainerWidget);
 				ButtonText->SetText(FText::FromString(ResolveXmlText(Def.ButtonText)));
@@ -5664,6 +5848,9 @@ int64 FWowFrameManager::CreateFrameInternal(const FWowFrameDef& Def, int64 Expli
 	for (const FWowFrameDef& ChildDef : Resolved.Children)
 	{
 		FWowFrameDef ChildWithParent = ChildDef;
+		// In WoW 3.3.5a XML, virtual="true" on a child inside a non-virtual <Frames> block
+		// (e.g. TrinketMenuQueue.xml TrinketMenu_SortDelay) still instantiates the child frame.
+		ChildWithParent.bVirtual = false;
 		const FString LogicalParentName = Resolved.Name.IsEmpty() ? Resolved.Parent : Resolved.Name;
 		if (ChildWithParent.Parent.IsEmpty() && !LogicalParentName.IsEmpty())
 		{
@@ -11018,10 +11205,31 @@ int64 FWowFrameManager::HitTestFrames(float ScreenX, float ScreenY) const
 		float AccumX = 0, AccumY = 0;
 		bool bValidChain = false;
 
-		// Get this widget's own slot size
+		// Get this widget's own slot size (stretch-anchored SetAllPoints widgets have
+		// Offsets=(0,0,0,0) so GetSize() is (0,0) — fall back to cached geometry or ancestor size
+		// so SetAllPoints buttons like BigFoot's BFButton "大腳設置"/"更新日誌" remain clickable).
 		UCanvasPanelSlot* MySlot = Cast<UCanvasPanelSlot>(Current->Slot);
 		if (!MySlot) continue;
 		FVector2D MySize = MySlot->GetSize();
+		if (MySize.X <= 0 || MySize.Y <= 0)
+		{
+			const FVector2D GeoSize = Current->GetCachedGeometry().GetLocalSize();
+			if (GeoSize.X > 0.f && GeoSize.Y > 0.f)
+			{
+				MySize = GeoSize;
+			}
+			else if (Entry.Def.bSetAllPoints)
+			{
+				for (UWidget* Anc = Current->GetParent(); Anc && Anc != RootCanvas.Get(); Anc = Anc->GetParent())
+				{
+					if (UCanvasPanelSlot* AncSlot = Cast<UCanvasPanelSlot>(Anc->Slot))
+					{
+						const FVector2D AncSize = AncSlot->GetSize();
+						if (AncSize.X > 0.f && AncSize.Y > 0.f) { MySize = AncSize; break; }
+					}
+				}
+			}
+		}
 		if (MySize.X <= 0 || MySize.Y <= 0) continue;
 
 		W = MySize.X;
@@ -13165,14 +13373,18 @@ void FWowFrameManager::NoteRegionMoved(const FString& RegionName, UWidget* Regio
 	if (RegionName.IsEmpty() || !Region || OwnerHandle < 0 || UIScale <= 0.f) return;
 	const FFrameEntry* Owner = Frames.Find(OwnerHandle);
 	UCanvasPanelSlot* Slot = Cast<UCanvasPanelSlot>(Region->Slot);
-	const FFrameRect* OwnerRect = Owner ? FrameRects.Find(Owner->Def.Name) : nullptr;
-	if (!OwnerRect || !Slot) return;
+	if (!Owner || !Slot) return;
+	// Resolve OwnerNow by value via GetFrameRect() so we survive both FrameRects cache eviction
+	// (e.g. after ShowUIPanel moves AchievementFrame before Tab OnShow calls PanelTemplates_TabResize)
+	// and TMap reallocation caused by FrameRects.Add() below.
+	const FFrameRect OwnerNow = GetFrameRect(Owner->Def.Name);
+	if (OwnerNow.W <= 0.f && OwnerNow.H <= 0.f && !FrameRects.Contains(Owner->Def.Name)) return;
 	const float S = UIScale;
 	const FAnchors A = Slot->GetAnchors();
 	const FMargin O = Slot->GetOffsets();
 	const FVector2D Align = Slot->GetAlignment();
 	const FVector2D Desired = Region->GetDesiredSize();
-	const float ParentPx[2] = { OwnerRect->W * S, OwnerRect->H * S };
+	const float ParentPx[2] = { OwnerNow.W * S, OwnerNow.H * S };
 	float Pos[2], Size[2];
 	for (int32 Axis = 0; Axis < 2; ++Axis)
 	{
@@ -13191,8 +13403,8 @@ void FWowFrameManager::NoteRegionMoved(const FString& RegionName, UWidget* Regio
 			Size[Axis] = Max * ParentPx[Axis] - Trail - Pos[Axis];
 		}
 	}
-	FrameRects.Add(RegionName, FFrameRect(OwnerRect->X + Pos[0] / S, OwnerRect->Y + Pos[1] / S, Size[0] / S, Size[1] / S));
-	NoteRegionOwnerAt(RegionName, Owner->Def.Name, OwnerRect->X, OwnerRect->Y);
+	FrameRects.Add(RegionName, FFrameRect(OwnerNow.X + Pos[0] / S, OwnerNow.Y + Pos[1] / S, Size[0] / S, Size[1] / S));
+	NoteRegionOwnerAt(RegionName, Owner->Def.Name, OwnerNow.X, OwnerNow.Y);
 
 	// r350 (Stefan 15.10, /bt4: tab art did not fit its text, the "Key Bindings" button was a small dark
 	// box with its caps far apart): an XML texture anchored to another region of the same frame was
@@ -13201,7 +13413,6 @@ void FWowFrameManager::NoteRegionMoved(const FString& RegionName, UWidget* Regio
 	// client, the owner's layer regions anchored to this region follow it (and those anchored to them).
 	if (UCanvasPanel* OwnerCanvas = Cast<UCanvasPanel>(Owner->Widget.Get()))
 	{
-		const FFrameRect OwnerNow = *OwnerRect;
 		auto AnchorsOn = [&](const TArray<FWowAnchor>& Anchors, const FString& Name)
 		{
 			for (const FWowAnchor& Each : Anchors)
@@ -15073,6 +15284,7 @@ void FWowFrameManager::TooltipClearLines(int64 TooltipHandle)
 	State->ItemEntry = 0;
 	State->bEquippedItem = false;
 	State->HeaderLine = 0;
+	State->MinimumWidth = 0.f;
 	State->Lines.Empty();
 	State->DoubleLines.Empty();
 	TooltipUpdateDisplay(TooltipHandle);
@@ -15395,6 +15607,18 @@ void FWowFrameManager::TooltipUpdateDisplay(int64 TooltipHandle)
     SetFrameSize(TooltipHandle,FMath::CeilToFloat(Width),FMath::CeilToFloat((Y+Pad+3.f*S)/UIScale));
 
 	PositionTooltipAtScreenCorner(TooltipHandle);
+
+	// Update FrameRects for placed tooltip line FontStrings so child widgets anchored to them
+	// (e.g. GameTooltipStatusBar1 anchored LEFT to GameTooltipTextLeft2) track the live line
+	// position and updated tooltip MinimumWidth immediately.
+	for (int32 I = 0; I < TotalLines; ++I)
+	{
+		const FString LeftName = FString::Printf(TEXT("%sLeft%d"), *TextPrefix, I + 1);
+		if (UTextBlock* Left = GetNamedFontString(LeftName))
+		{
+			NoteRegionMoved(LeftName, Left, TooltipHandle);
+		}
+	}
 }
 
 void FWowFrameManager::TooltipSetItem(int64 TooltipHandle, const FString& ItemLink)

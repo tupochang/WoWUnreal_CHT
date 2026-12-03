@@ -434,7 +434,15 @@ void UWowUIManager::LoadUI(FMpqManager* Mpq, FWowAssetCache* AssetCache)
 		{
 		case FWowXmlDirective::EType::Script:
 		{
-			if (!Dir.FilePath.IsEmpty())
+			if (Dir.FilePath.StartsWith(TEXT("@inline:")))
+			{
+				const FString InlineCode = Dir.FilePath.Mid(8);
+				FTCHARToUTF8 Utf8(*InlineCode);
+				TArray<uint8> ScriptData;
+				ScriptData.Append(reinterpret_cast<const uint8*>(Utf8.Get()), Utf8.Length());
+				LuaVM->ExecuteBuffer(ScriptData, TEXT("FrameXML@inline"));
+			}
+			else if (!Dir.FilePath.IsEmpty())
 			{
 				const FString ScriptPath = ResolveFrameXmlAssetPath(Dir.FilePath);
 				TArray<uint8> ScriptData;
@@ -811,6 +819,17 @@ void UWowUIManager::LoadUI(FMpqManager* Mpq, FWowAssetCache* AssetCache)
                         tab:RegisterForClicks("LeftButtonUp")
                         local index=i
                         tab:SetScript("OnClick",function(self) SpellBookSkillLineTab_OnClick(self,index); UpdateSpells() end)
+                        tab:SetScript("OnEnter",function(self)
+                            local name = self.tooltip or (GetSpellTabInfo and GetSpellTabInfo(index))
+                            if name and name ~= "" and GameTooltip then
+                                GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                                GameTooltip:SetText(name)
+                                GameTooltip:Show()
+                            end
+                        end)
+                        tab:SetScript("OnLeave",function()
+                            if GameTooltip then GameTooltip:Hide() end
+                        end)
                     end
                 end
                 for i=1,(SPELLS_PER_PAGE or 12) do
@@ -846,20 +865,11 @@ R"LUA(
                 -- and "Page N" in light brown ink on the parchment.
                 local function TidySpellBook()
                     if SpellBookFrameTabButton1 and not (HasPetSpells and HasPetSpells()) then SpellBookFrameTabButton1:Hide() end
-                    -- r369 (Stefan 16.10): the name of the chosen tab (General, Combat ...) centred under
-                    -- "Spellbook", so the tab you are on can be read.
-                    if SpellBookFrame and SpellBookTitleText and SpellBookFrame.CreateFontString then
-                        local label = SpellBookFrame.__wowTabLabel
-                        if not label then
-                            label = SpellBookFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-                            label:SetPoint("TOP", SpellBookTitleText, "BOTTOM", 0, -10)
-                            SpellBookFrame.__wowTabLabel = label
-                        end
-                        local tabName
-                        if SpellBookFrame.bookType ~= (BOOKTYPE_PET or "pet") and GetSpellTabInfo then
-                            tabName = GetSpellTabInfo(SpellBookFrame.selectedSkillLine or 1)
-                        end
-                        label:SetText(tabName or "")
+                    -- Match stock WotLK 3.3.5a: do NOT stamp a floating tab name label over
+                    -- ShowAllSpellRanksCheckBox; category names show on hover of the right-side tabs.
+                    if SpellBookFrame and SpellBookFrame.__wowTabLabel then
+                        SpellBookFrame.__wowTabLabel:SetText("")
+                        SpellBookFrame.__wowTabLabel:Hide()
                     end
                     -- r390 (Stefan 16.10: the tab icons did not show which tab is open): the open
                     -- tab's icon at full colour, the others darker but readable.

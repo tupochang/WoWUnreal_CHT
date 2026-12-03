@@ -276,8 +276,11 @@ void FWowEventSystem::FireEvent(const FString& EventName, const TArray<FString>&
 
 	LuaVM->CollectGarbageIfNeeded(0.60);
 
-	// Copy handles — handlers may modify the registration set during iteration
+	// Copy handles — handlers may modify the registration set during iteration.
+	// Sort by monotonically increasing FrameHandle so earlier-registered library frames
+	// (e.g. AceAddon-2.0) receive ADDON_LOADED before newly created addon frames (e.g. GridLDB).
 	TArray<int64> HandlesCopy = Handles->Array();
+	HandlesCopy.Sort();
 
 	for (int32 HandleIndex = 0; HandleIndex < HandlesCopy.Num(); ++HandleIndex)
 	{

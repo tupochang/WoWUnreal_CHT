@@ -419,6 +419,20 @@ void UWowGameUI::ReflowPanels()
     {
         if(const auto* Parent=Frames->GetFrameDef(Frames->FindFrame(TEXT("UIParent"))))
             if(Parent->Width>0)WowToSlate=ViewSize.X/Parent->Width;
+        // Derive the exact FrameXML-unit -> viewport-local Slate scale from RootCanvas and UIScale
+        // so the very first frame a panel opens (before GetCachedGeometry() is populated) already
+        // computes the exact same size and dock position as subsequent frames (no 1-frame jump).
+        float DefaultSlatePerUnit=WowToSlate;
+        if(Frames->GetUIScale()>0.f)
+        {
+            float CanvasToViewport=1.f;
+            if(const UWidget* UIParentWidget=Frames->GetWidgetForHandle(Frames->FindFrame(TEXT("UIParent"))); UIParentWidget && ViewportAbsScale>0.f)
+            {
+                const float RootAbsScale=UIParentWidget->GetCachedGeometry().Scale;
+                if(RootAbsScale>0.01f) CanvasToViewport=RootAbsScale/ViewportAbsScale;
+            }
+            DefaultSlatePerUnit=Frames->GetUIScale()*CanvasToViewport;
+        }
         for(const TCHAR* Name:{TEXT("CharacterFrame"),TEXT("FriendsFrame"),TEXT("SpellBookFrame"),TEXT("TalentFrame"),TEXT("PlayerTalentFrame"),TEXT("GuildFrame"),TEXT("MailFrame"),TEXT("BankFrame"),TEXT("QuestLogFrame"),TEXT("DressUpFrame")})
         {
             // The native friends window replaces FrameXML's FriendsFrame; a FriendsFrame left
@@ -429,7 +443,8 @@ void UWowGameUI::ReflowPanels()
             if(Frames->IsFrameVisible(Handle))
                 if(const auto* Def=Frames->GetFrameDef(Handle))
                 {
-                    FVector2D Size=FVector2D(FMath::Max(Def->Width,320.0f),FMath::Max(Def->Height,480.0f))*WowToSlate;
+                    FVector2D Size=FVector2D(FMath::Max(Def->Width,320.0f),FMath::Max(Def->Height,480.0f))*DefaultSlatePerUnit;
+                    SlatePerFrameUnit.Add(Name,DefaultSlatePerUnit);
                     if(const UWidget* FrameWidget=Frames->GetWidgetForHandle(Handle);FrameWidget&&ViewportAbsScale>0.f&&Def->Width>1.f)
                     {
                         // Strip PlaceDockPanel's own RenderScale before measuring so shrinking a row

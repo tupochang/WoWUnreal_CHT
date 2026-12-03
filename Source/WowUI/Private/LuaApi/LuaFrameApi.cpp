@@ -242,20 +242,21 @@ static int LF_IsMouseOver(lua_State* L)
 static EWowFrameType ParseFrameType(const char* TypeStr)
 {
 	if (!TypeStr) return EWowFrameType::Frame;
-	if (strcmp(TypeStr, "Button") == 0) return EWowFrameType::Button;
-	if (strcmp(TypeStr, "CheckButton") == 0) return EWowFrameType::CheckButton;
-	if (strcmp(TypeStr, "EditBox") == 0) return EWowFrameType::EditBox;
-	if (strcmp(TypeStr, "ScrollFrame") == 0) return EWowFrameType::ScrollFrame;
-	if (strcmp(TypeStr, "Slider") == 0) return EWowFrameType::Slider;
-	if (strcmp(TypeStr, "StatusBar") == 0) return EWowFrameType::StatusBar;
-	if (strcmp(TypeStr, "SimpleHTML") == 0) return EWowFrameType::SimpleHTML;
-	if (strcmp(TypeStr, "Cooldown") == 0) return EWowFrameType::Cooldown;
-	if (strcmp(TypeStr, "GameTooltip") == 0) return EWowFrameType::GameTooltip;
-	if (strcmp(TypeStr, "Minimap") == 0) return EWowFrameType::Minimap;
-	if (strcmp(TypeStr, "Model") == 0) return EWowFrameType::Model;
-	if (strcmp(TypeStr, "PlayerModel") == 0) return EWowFrameType::PlayerModel;
-	if (strcmp(TypeStr, "MessageFrame") == 0) return EWowFrameType::MessageFrame;
-	if (strcmp(TypeStr, "ScrollingMessageFrame") == 0) return EWowFrameType::ScrollingMessageFrame;
+	// WoW's CreateFrame frameType is case-insensitive (e.g. HybridScrollFrame_CreateButtons passes "BUTTON").
+	if (FCStringAnsi::Stricmp(TypeStr, "Button") == 0) return EWowFrameType::Button;
+	if (FCStringAnsi::Stricmp(TypeStr, "CheckButton") == 0) return EWowFrameType::CheckButton;
+	if (FCStringAnsi::Stricmp(TypeStr, "EditBox") == 0) return EWowFrameType::EditBox;
+	if (FCStringAnsi::Stricmp(TypeStr, "ScrollFrame") == 0) return EWowFrameType::ScrollFrame;
+	if (FCStringAnsi::Stricmp(TypeStr, "Slider") == 0) return EWowFrameType::Slider;
+	if (FCStringAnsi::Stricmp(TypeStr, "StatusBar") == 0) return EWowFrameType::StatusBar;
+	if (FCStringAnsi::Stricmp(TypeStr, "SimpleHTML") == 0) return EWowFrameType::SimpleHTML;
+	if (FCStringAnsi::Stricmp(TypeStr, "Cooldown") == 0) return EWowFrameType::Cooldown;
+	if (FCStringAnsi::Stricmp(TypeStr, "GameTooltip") == 0) return EWowFrameType::GameTooltip;
+	if (FCStringAnsi::Stricmp(TypeStr, "Minimap") == 0) return EWowFrameType::Minimap;
+	if (FCStringAnsi::Stricmp(TypeStr, "Model") == 0) return EWowFrameType::Model;
+	if (FCStringAnsi::Stricmp(TypeStr, "PlayerModel") == 0) return EWowFrameType::PlayerModel;
+	if (FCStringAnsi::Stricmp(TypeStr, "MessageFrame") == 0) return EWowFrameType::MessageFrame;
+	if (FCStringAnsi::Stricmp(TypeStr, "ScrollingMessageFrame") == 0) return EWowFrameType::ScrollingMessageFrame;
 	return EWowFrameType::Frame;
 }
 
@@ -1536,10 +1537,18 @@ static int LR_SetPoint(lua_State* L, UWidget* Widget)
 		return Px > 0.f ? Px / FMath::Max(0.01f, Ctx->FrameManager->GetUIScale()) : V;
 	};
 	// r243: frames anchored to a named region (UIDropDownMenu's button on $parentRight) follow it.
+	// Also propagate sibling regions anchored to a moved named region even on parent-relative
+	// SetPoint (e.g. AchievementFrameTab1LeftDisabled:SetPoint("TOPLEFT", 0, 2) -> Middle/RightDisabled).
 	auto NoteMoved = [&]()
 	{
-		if (!Ctx || !Ctx->FrameManager || !bDynamic) return;
-		const FString AnchorName = RegionAnchorName(L, 1, false); // r349: also an unnamed region frames anchor to
+		if (!Ctx || !Ctx->FrameManager || ParentHandle < 0) return;
+		FString AnchorName = RegionAnchorName(L, 1, false); // r349: also an unnamed region frames anchor to
+		if (AnchorName.IsEmpty())
+		{
+			lua_getfield(L, 1, "__name");
+			if (lua_isstring(L, -1)) AnchorName = UTF8_TO_TCHAR(lua_tostring(L, -1));
+			lua_pop(L, 1);
+		}
 		if (!AnchorName.IsEmpty()) Ctx->FrameManager->NoteRegionMoved(AnchorName, Widget, ParentHandle);
 	};
 	if (bDynamic && bAnyFrame && !bAnyRegion && Ctx && Ctx->FrameManager)
@@ -1770,20 +1779,26 @@ static int LR_GetSize(lua_State* L, UWidget* Widget, bool bWidth)
 	{
 		FWowLuaContext* Ctx = WowLuaApi::GetContext(L);
 		const float S = (Ctx && Ctx->FrameManager) ? FMath::Max(0.01f, Ctx->FrameManager->GetUIScale()) : 1.0f;
-		const FVector2D Desired = Widget->GetDesiredSize();
-		Value = (bWidth ? Desired.X : Desired.Y);
-		if (Value <= 0.f)
+		// Prefer the explicit canvas slot size (stored in scaled pixels) over GetDesiredSize(),
+		// because UImage::GetDesiredSize() returns unscaled Brush.ImageSize (which dividing by S
+		// would shrink by 1/S on shown XML textures such as AchievementFrameTab1Left).
+		if (UCanvasPanelSlot* Slot = Cast<UCanvasPanelSlot>(Widget->Slot))
 		{
-			if (UCanvasPanelSlot* Slot = Cast<UCanvasPanelSlot>(Widget->Slot))
+			const FAnchors A = Slot->GetAnchors();
+			const bool bStretch = bWidth ? A.Minimum.X != A.Maximum.X : A.Minimum.Y != A.Maximum.Y;
+			if (!bStretch && !Slot->GetAutoSize())
 			{
-				const FAnchors A = Slot->GetAnchors();
-				const bool bStretch = bWidth ? A.Minimum.X != A.Maximum.X : A.Minimum.Y != A.Maximum.Y;
-				if (!bStretch && !Slot->GetAutoSize()) Value = (bWidth ? Slot->GetOffsets().Right : Slot->GetOffsets().Bottom) / S;
+				Value = (bWidth ? Slot->GetOffsets().Right : Slot->GetOffsets().Bottom) / S;
 			}
 		}
-		else
+		if (Value <= 0.f)
 		{
-			Value /= S;
+			const FVector2D Desired = Widget->GetDesiredSize();
+			const float RawDesired = (bWidth ? Desired.X : Desired.Y);
+			if (RawDesired > 0.f)
+			{
+				Value = RawDesired / S;
+			}
 		}
 	}
 	lua_pushnumber(L, Value);
@@ -1897,6 +1912,17 @@ static int LF_SetPoint(lua_State* L)
 		{
 			// SetPoint("POINT", "frameName", "RELATIVEPOINT", x, y) or SetPoint("POINT", "frameName", x, y)
 			Anchor.RelativeTo = UTF8_TO_TCHAR(Arg3);
+			// Resolve $parent prefix in Lua SetPoint strings (e.g. Blizzard_AchievementUI.lua:
+			// AchievementFrameStats:SetPoint("TOPLEFT", "$parentCategories", "TOPRIGHT", 22, 0)).
+			if (Anchor.RelativeTo.Contains(TEXT("$parent")) && Handle >= 0)
+			{
+				const int64 ParentH = Ctx->FrameManager->GetParentHandle(Handle);
+				const FString ParentName = ParentH >= 0 ? Ctx->FrameManager->GetFrameName(ParentH) : FString();
+				if (!ParentName.IsEmpty())
+				{
+					Anchor.RelativeTo.ReplaceInline(TEXT("$parent"), *ParentName);
+				}
+			}
 			if (lua_type(L, 4) == LUA_TSTRING)
 			{
 				Anchor.RelativePoint = ParseAnchorPoint(lua_tostring(L, 4));
@@ -3125,6 +3151,69 @@ static int LF_TextureSetTexCoord(lua_State* L)
 			Img->SetRenderTransform(FWidgetTransform());
 		}
 	}
+	else
+	{
+		// Button state textures (named XML <NormalTexture name="..."> or auto-named
+		// "<ButtonName>NormalTexture" such as CalendarDayButton1..42NormalTexture) live on
+		// the owning UButton's FButtonStyle brushes rather than a standalone UImage.
+		FWowLuaContext* Ctx = WowLuaApi::GetContext(L);
+		lua_getfield(L, 1, "__name");
+		const char* TexName = lua_isstring(L, -1) ? lua_tostring(L, -1) : nullptr;
+		lua_pop(L, 1);
+		lua_getfield(L, 1, "__parentHandle");
+		const int64 StateParent = lua_isnumber(L, -1) ? static_cast<int64>(lua_tointeger(L, -1)) : -1;
+		lua_pop(L, 1);
+		if (Ctx && Ctx->FrameManager && TexName && StateParent >= 0)
+		{
+			const FWowFrameDef* ParentDef = Ctx->FrameManager->GetFrameDef(StateParent);
+			UButton* StateButton = ParentDef ? Ctx->FrameManager->GetButtonWidget(StateParent) : nullptr;
+			if (StateButton)
+			{
+				const FString RegionName = UTF8_TO_TCHAR(TexName);
+				int32 StateIndex = INDEX_NONE;
+				if ((!ParentDef->NormalTextureName.IsEmpty() && RegionName == ParentDef->NormalTextureName)
+					|| RegionName == ParentDef->Name + TEXT("NormalTexture")) StateIndex = 0;
+				else if ((!ParentDef->PushedTextureName.IsEmpty() && RegionName == ParentDef->PushedTextureName)
+					|| RegionName == ParentDef->Name + TEXT("PushedTexture")) StateIndex = 1;
+				else if ((!ParentDef->HighlightTextureName.IsEmpty() && RegionName == ParentDef->HighlightTextureName)
+					|| RegionName == ParentDef->Name + TEXT("HighlightTexture")) StateIndex = 2;
+				else if ((!ParentDef->DisabledTextureName.IsEmpty() && RegionName == ParentDef->DisabledTextureName)
+					|| RegionName == ParentDef->Name + TEXT("DisabledTexture")) StateIndex = 3;
+
+				if (StateIndex != INDEX_NONE)
+				{
+					const float UVL = FMath::Min(Left, Right);
+					const float UVR = FMath::Max(Left, Right);
+					const float UVT = FMath::Min(Top, Bottom);
+					const float UVB = FMath::Max(Top, Bottom);
+					const FBox2D UVRegion(FVector2D(UVL, UVT), FVector2D(UVR, UVB));
+					const ESlateBrushMirrorType::Type Mirror = Left > Right
+						? (Top > Bottom ? ESlateBrushMirrorType::Both : ESlateBrushMirrorType::Horizontal)
+						: (Top > Bottom ? ESlateBrushMirrorType::Vertical : ESlateBrushMirrorType::NoMirror);
+					auto ApplyUV = [&](FSlateBrush& Brush)
+					{
+						Brush.SetUVRegion(UVRegion);
+						Brush.Mirroring = Mirror;
+					};
+					FButtonStyle Style = StateButton->GetStyle();
+					const UObject* OldNormal = Style.Normal.GetResourceObject();
+					switch (StateIndex)
+					{
+					case 0:
+						if (OldNormal && Style.Hovered.GetResourceObject() == OldNormal) ApplyUV(Style.Hovered);
+						if (OldNormal && Style.Pressed.GetResourceObject() == OldNormal) ApplyUV(Style.Pressed);
+						if (OldNormal && Style.Disabled.GetResourceObject() == OldNormal) ApplyUV(Style.Disabled);
+						ApplyUV(Style.Normal);
+						break;
+					case 1: ApplyUV(Style.Pressed); break;
+					case 2: ApplyUV(Style.Hovered); break;
+					default: ApplyUV(Style.Disabled); break;
+					}
+					StateButton->SetStyle(Style);
+				}
+			}
+		}
+	}
 
 	return 0;
 }
@@ -3172,10 +3261,14 @@ static bool TrySetButtonStateTint(lua_State* L)
 	UButton* StateButton = ParentDef ? Ctx->FrameManager->GetButtonWidget(StateParent) : nullptr;
 	if (!StateButton) return false;
 	int32 StateIndex = INDEX_NONE;
-	if (RegionName == ParentDef->NormalTextureName) StateIndex = 0;
-	else if (RegionName == ParentDef->PushedTextureName) StateIndex = 1;
-	else if (RegionName == ParentDef->HighlightTextureName) StateIndex = 2;
-	else if (RegionName == ParentDef->DisabledTextureName) StateIndex = 3;
+	if ((!ParentDef->NormalTextureName.IsEmpty() && RegionName == ParentDef->NormalTextureName)
+		|| RegionName == ParentDef->Name + TEXT("NormalTexture")) StateIndex = 0;
+	else if ((!ParentDef->PushedTextureName.IsEmpty() && RegionName == ParentDef->PushedTextureName)
+		|| RegionName == ParentDef->Name + TEXT("PushedTexture")) StateIndex = 1;
+	else if ((!ParentDef->HighlightTextureName.IsEmpty() && RegionName == ParentDef->HighlightTextureName)
+		|| RegionName == ParentDef->Name + TEXT("HighlightTexture")) StateIndex = 2;
+	else if ((!ParentDef->DisabledTextureName.IsEmpty() && RegionName == ParentDef->DisabledTextureName)
+		|| RegionName == ParentDef->Name + TEXT("DisabledTexture")) StateIndex = 3;
 	if (StateIndex == INDEX_NONE) return false;
 	const FLinearColor Tint(static_cast<float>(luaL_optnumber(L, 2, 1.0)), static_cast<float>(luaL_optnumber(L, 3, 1.0)),
 		static_cast<float>(luaL_optnumber(L, 4, 1.0)), static_cast<float>(luaL_optnumber(L, 5, 1.0)));
@@ -3442,9 +3535,43 @@ static int LF_CreateTexture(lua_State* L)
 		return 0;
 	});
 	lua_setfield(L, -2, "SetDrawLayer");
-	lua_pushcfunction(L, [](lua_State* L2) -> int { return 0; }); // SetGradient
+	// SetGradient(orientation, minR, minG, minB, maxR, maxG, maxB)
+	lua_pushcfunction(L, [](lua_State* L2) -> int {
+		UImage* Img = GetTextureImage(L2, 1);
+		if (Img && lua_gettop(L2) >= 8)
+		{
+			const float MinR = static_cast<float>(luaL_optnumber(L2, 3, 1.0));
+			const float MinG = static_cast<float>(luaL_optnumber(L2, 4, 1.0));
+			const float MinB = static_cast<float>(luaL_optnumber(L2, 5, 1.0));
+			const float MaxR = static_cast<float>(luaL_optnumber(L2, 6, MinR));
+			const float MaxG = static_cast<float>(luaL_optnumber(L2, 7, MinG));
+			const float MaxB = static_cast<float>(luaL_optnumber(L2, 8, MinB));
+			Img->SetColorAndOpacity(WowColor::FromWow(
+				(MinR + MaxR) * 0.5f, (MinG + MaxG) * 0.5f, (MinB + MaxB) * 0.5f, 1.0f));
+		}
+		return 0;
+	});
 	lua_setfield(L, -2, "SetGradient");
-	lua_pushcfunction(L, [](lua_State* L2) -> int { return 0; }); // SetGradientAlpha
+	// SetGradientAlpha(orientation, minR, minG, minB, minA, maxR, maxG, maxB, maxA)
+	// Used by BFTooltip on GameTooltip's white ChatFrameBackground header strip (.1,.1,.1,0 -> .2,.2,.2,1);
+	// stubbing this left a solid white bar across the top of every tooltip.
+	lua_pushcfunction(L, [](lua_State* L2) -> int {
+		UImage* Img = GetTextureImage(L2, 1);
+		if (Img && lua_gettop(L2) >= 10)
+		{
+			const float MinR = static_cast<float>(luaL_optnumber(L2, 3, 1.0));
+			const float MinG = static_cast<float>(luaL_optnumber(L2, 4, 1.0));
+			const float MinB = static_cast<float>(luaL_optnumber(L2, 5, 1.0));
+			const float MinA = static_cast<float>(luaL_optnumber(L2, 6, 1.0));
+			const float MaxR = static_cast<float>(luaL_optnumber(L2, 7, MinR));
+			const float MaxG = static_cast<float>(luaL_optnumber(L2, 8, MinG));
+			const float MaxB = static_cast<float>(luaL_optnumber(L2, 9, MinB));
+			const float MaxA = static_cast<float>(luaL_optnumber(L2, 10, MinA));
+			Img->SetColorAndOpacity(WowColor::FromWow(
+				(MinR + MaxR) * 0.5f, (MinG + MaxG) * 0.5f, (MinB + MaxB) * 0.5f, (MinA + MaxA) * 0.5f));
+		}
+		return 0;
+	});
 	lua_setfield(L, -2, "SetGradientAlpha");
 	lua_pushcfunction(L, [](lua_State* L2) -> int { return 0; }); // SetRotation
 	lua_setfield(L, -2, "SetRotation");
@@ -4803,6 +4930,13 @@ static bool StripWowColorMarkup(const FString& In, FString& Out, FLinearColor& O
 				const int32 End = In.Find(TEXT("|h"), ESearchCase::CaseSensitive, ESearchDir::FromStart, I + 2);
 				if (End != INDEX_NONE) { I = End + 1; bChanged = true; continue; }
 			}
+			if (N == TEXT('T'))
+			{
+				// Strip WoW inline texture escape codes ("|TInterface/Icons/...:28|t") so addon
+				// labels (e.g. Combuctor option checkboxes) render clean text instead of raw paths.
+				const int32 End = In.Find(TEXT("|t"), ESearchCase::CaseSensitive, ESearchDir::FromStart, I + 2);
+				if (End != INDEX_NONE) { I = End + 1; bChanged = true; continue; }
+			}
 			if (N == TEXT('h')) { ++I; bChanged = true; continue; }
 			if (N == TEXT('|')) { Out.AppendChar(TEXT('|')); ++I; bChanged = true; continue; }
 		}
@@ -5993,6 +6127,20 @@ static int LF_TooltipSetOwner(lua_State* L)
 	int64 OwnerHandle = GetOptionalFrameHandle(L, 2);
 	const char* AnchorType = luaL_optstring(L, 3, "ANCHOR_CURSOR");
 
+	// In WoW 3.3.5, SetOwner hides the tooltip first so OnHide runs GameTooltip_OnHide ->
+	// GameTooltip_ClearStatusBars / GameTooltip_ClearMoney before populating the new owner.
+	if (Ctx->FrameManager->IsFrameVisible(TooltipHandle))
+	{
+		Ctx->FrameManager->SetFrameVisible(TooltipHandle, false);
+		if (Ctx->EventSystem)
+		{
+			Ctx->EventSystem->RunFrameScript(TooltipHandle, TEXT("OnHide"));
+		}
+	}
+	if (FTooltipState* State = Ctx->FrameManager->GetTooltipState(TooltipHandle))
+	{
+		State->MinimumWidth = 0.f;
+	}
 	Ctx->FrameManager->TooltipSetOwner(TooltipHandle, OwnerHandle, UTF8_TO_TCHAR(AnchorType));
 	lua_pushvalue(L, 2);
 	lua_setfield(L, 1, "__tooltipOwner");
@@ -6045,6 +6193,12 @@ static int LF_TooltipClearLines(lua_State* L)
 
 	int64 TooltipHandle = GetFrameHandle(L, 1);
 	Ctx->FrameManager->TooltipClearLines(TooltipHandle);
+	static bool bInTooltipCleared = false;
+	if (!bInTooltipCleared && Ctx->EventSystem)
+	{
+		TGuardValue<bool> Guard(bInTooltipCleared, true);
+		Ctx->EventSystem->RunFrameScript(TooltipHandle, TEXT("OnTooltipCleared"));
+	}
 	return 0;
 }
 
@@ -6550,8 +6704,37 @@ static const luaL_Reg FrameMethods[] =
 	{"SetAlpha", LF_SetAlpha},
 	{"GetAlpha", LF_GetAlpha},
 	{"SetBackdrop", LF_SetBackdrop},
+	{"GetBackdrop", [](lua_State* L) -> int {
+		luaL_checktype(L, 1, LUA_TTABLE);
+		lua_getfield(L, 1, "__backdrop");
+		return 1;
+	}},
 	{"SetBackdropColor", LF_SetBackdropColor},
+	{"GetBackdropColor", [](lua_State* L) -> int {
+		luaL_checktype(L, 1, LUA_TTABLE);
+		lua_getfield(L, 1, "__backdropColor");
+		if (lua_istable(L, -1))
+		{
+			for (int32 I = 1; I <= 4; ++I) lua_rawgeti(L, -I, I);
+			return 4;
+		}
+		lua_pop(L, 1);
+		lua_pushnumber(L, 1); lua_pushnumber(L, 1); lua_pushnumber(L, 1); lua_pushnumber(L, 1);
+		return 4;
+	}},
 	{"SetBackdropBorderColor", LF_SetBackdropBorderColor},
+	{"GetBackdropBorderColor", [](lua_State* L) -> int {
+		luaL_checktype(L, 1, LUA_TTABLE);
+		lua_getfield(L, 1, "__backdropBorderColor");
+		if (lua_istable(L, -1))
+		{
+			for (int32 I = 1; I <= 4; ++I) lua_rawgeti(L, -I, I);
+			return 4;
+		}
+		lua_pop(L, 1);
+		lua_pushnumber(L, 1); lua_pushnumber(L, 1); lua_pushnumber(L, 1); lua_pushnumber(L, 1);
+		return 4;
+	}},
 
 	// Strata/Level
 	{"SetFrameStrata", LF_SetFrameStrata},
@@ -6585,6 +6768,7 @@ static const luaL_Reg FrameMethods[] =
 	{"GetID", LF_GetID},
 	{"SetAttribute", LF_SetAttribute},
 	{"GetAttribute", LF_GetAttribute},
+	{"AllowAttributeChanges", [](lua_State*) -> int { return 0; }},
 
 	// Creation
 	{"CreateTexture", LF_CreateTexture},
@@ -6694,6 +6878,21 @@ static const luaL_Reg FrameMethods[] =
 		return 0;
 	}},
 	{"GetCheckedTexture", [](lua_State* L) -> int { return PushButtonStateRegion(L, "__checkedRegion"); }},
+	{"SetDisabledCheckedTexture", [](lua_State* L) -> int {
+		luaL_checktype(L, 1, LUA_TTABLE);
+		if (lua_isstring(L, 2))
+		{
+			lua_pushvalue(L, 2);
+			lua_setfield(L, 1, "__disabledCheckedTexture");
+		}
+		else if (lua_istable(L, 2))
+		{
+			lua_pushvalue(L, 2);
+			lua_setfield(L, 1, "__disabledCheckedRegion");
+		}
+		return 0;
+	}},
+	{"GetDisabledCheckedTexture", [](lua_State* L) -> int { return PushButtonStateRegion(L, "__disabledCheckedRegion"); }},
 	{"SetNormalFontObject", [](lua_State* L) -> int { return 0; }},
 	{"SetHighlightFontObject", [](lua_State* L) -> int { return 0; }},
 	{"SetDisabledFontObject", [](lua_State* L) -> int { return 0; }},
@@ -6973,7 +7172,19 @@ static const luaL_Reg FrameMethods[] =
 	{"AddDoubleLine", LF_TooltipAddDoubleLine},
 	{"ClearLines", LF_TooltipClearLines},
 	{"NumLines", LF_TooltipNumLines},
-	{"SetMinimumWidth", [](lua_State* L) -> int { return 0; }},
+	{"SetMinimumWidth", [](lua_State* L) -> int {
+		FWowLuaContext* Ctx = WowLuaApi::GetContext(L);
+		if (Ctx && Ctx->FrameManager)
+		{
+			const int64 Handle = GetFrameHandle(L, 1);
+			if (FTooltipState* State = Ctx->FrameManager->GetTooltipState(Handle))
+			{
+				State->MinimumWidth = FMath::Max(0.f, static_cast<float>(luaL_optnumber(L, 2, 0.0)));
+				Ctx->FrameManager->TooltipUpdateDisplay(Handle);
+			}
+		}
+		return 0;
+	}},
 	{"AppendText", LF_TooltipAppendText},
 	{"GetItem", LF_TooltipGetItem},
 	{"GetSpell", LF_TooltipGetSpell},

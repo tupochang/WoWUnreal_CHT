@@ -57,6 +57,7 @@ struct FWowTextureElement
 	FLinearColor VertexColor = FLinearColor::White;
 	bool bSetAllPoints = false;
 	bool bHidden = false;
+	bool bAdditive = false;
 	// Tex coords
 	float Left = 0.f, Right = 1.f, Top = 0.f, Bottom = 1.f;
 };

@@ -152,14 +152,24 @@ static int L_tconcat(lua_State* L)
 // ─── getglobal / setglobal — WoW legacy functions ───────────────────────────
 static int L_getglobal(lua_State* L)
 {
-    const char* name = luaL_checkstring(L, 1);
+    // Real WoW 3.3.5a getglobal(nil) returns nil rather than throwing (used by BigFoot BDropDownMenu).
+    if (!lua_isstring(L, 1))
+    {
+        lua_pushnil(L);
+        return 1;
+    }
+    const char* name = lua_tostring(L, 1);
     lua_getglobal(L, name);
     return 1;
 }
 
 static int L_setglobal(lua_State* L)
 {
-    const char* name = luaL_checkstring(L, 1);
+    if (!lua_isstring(L, 1))
+    {
+        return 0;
+    }
+    const char* name = lua_tostring(L, 1);
     lua_pushvalue(L, 2);
     lua_setglobal(L, name);
     return 0;

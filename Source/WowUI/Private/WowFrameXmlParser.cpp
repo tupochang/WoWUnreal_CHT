@@ -153,7 +153,9 @@ void AppendResolvedXmlDirectives(
 		}
 
 		FWowXmlDirective ResolvedDirective = Directive;
-		if (ResolvedDirective.Type == FWowXmlDirective::EType::Script && !ResolvedDirective.FilePath.IsEmpty())
+		if (ResolvedDirective.Type == FWowXmlDirective::EType::Script &&
+			!ResolvedDirective.FilePath.IsEmpty() &&
+			!ResolvedDirective.FilePath.StartsWith(TEXT("@inline:")))
 		{
 			ResolvedDirective.FilePath = ResolveWowPath(BaseDirectory, ResolvedDirective.FilePath);
 		}
@@ -439,6 +441,7 @@ static FWowTextureElement ParseTextureNode(const FXmlNode* Node)
 	Tex.Name = Node->GetAttribute(TEXT("name"));
 	Tex.ParentKey = Node->GetAttribute(TEXT("parentKey"));
 	Tex.File = Node->GetAttribute(TEXT("file"));
+	Tex.bAdditive = Node->GetAttribute(TEXT("alphaMode")).Equals(TEXT("ADD"), ESearchCase::IgnoreCase);
 
 	// Size from attributes or child
 	const FXmlNode* SizeNode = Node->FindChildNode(TEXT("Size"));
@@ -462,11 +465,22 @@ static FWowTextureElement ParseTextureNode(const FXmlNode* Node)
 		if (!B.IsEmpty()) Tex.Bottom = FCString::Atof(*B);
 	}
 
-	// Color
+	// Color (or <Gradient><MinColor/><MaxColor/></Gradient> midpoint tint, e.g. TrinketMenu_OptFrame)
 	const FXmlNode* ColorNode = Node->FindChildNode(TEXT("Color"));
 	if (ColorNode)
 	{
 		Tex.VertexColor = ParseColor(ColorNode);
+	}
+	else if (const FXmlNode* GradNode = Node->FindChildNode(TEXT("Gradient")))
+	{
+		const FXmlNode* MinNode = GradNode->FindChildNode(TEXT("MinColor"));
+		const FXmlNode* MaxNode = GradNode->FindChildNode(TEXT("MaxColor"));
+		if (MinNode || MaxNode)
+		{
+			const FLinearColor MinC = MinNode ? ParseColor(MinNode) : ParseColor(MaxNode);
+			const FLinearColor MaxC = MaxNode ? ParseColor(MaxNode) : MinC;
+			Tex.VertexColor = (MinC + MaxC) * 0.5f;
+		}
 	}
 
 	return Tex;
@@ -558,6 +572,10 @@ static FWowFontStringElement ParseFontStringNode(const FXmlNode* Node)
 
 	FString FontFlags = Node->GetAttribute(TEXT("outline"));
 	if (!FontFlags.IsEmpty()) FS.FontFlags = FontFlags;
+	if (Node->GetAttribute(TEXT("hidden")).Equals(TEXT("true"), ESearchCase::IgnoreCase))
+	{
+		FS.FontFlags += TEXT("|HIDDEN");
+	}
 
 	return FS;
 }
@@ -760,9 +778,11 @@ static FWowFrameDef ParseFrameNode_Pugi(const pugi::xml_node& Node)
 	Def.bEnableKeyboard = Node.attribute("enableKeyboard").as_bool(false);
 	Def.bClampedToScreen = Node.attribute("clampedToScreen").as_bool(false);
 	// <Button text="CLOSE" inherits="UIPanelButtonTemplate">: the label is the global string the text
-	// attribute names (the client calls SetText with it). It was never read, so every such button was
-	// blank - Dressing Room "Close"/"Reset" (Stefan 11.10). A <ButtonText> without text keeps it.
-	Def.ButtonText = UTF8_TO_TCHAR(Node.attribute("text").as_string());
+	// attribute names (the client calls SetText with it). Support both "text" and "Text" (e.g.
+	// TheBurningTrade's TradeListKeepOnlyTodayButton uses capital Text="TRADE_LIST_CLEAR_HISTORY").
+	const char* BtnTextAttr = Node.attribute("text").as_string("");
+	if (!BtnTextAttr[0]) BtnTextAttr = Node.attribute("Text").as_string("");
+	Def.ButtonText = UTF8_TO_TCHAR(BtnTextAttr);
 
 	const char* Strata = Node.attribute("frameStrata").as_string("");
 	if (Strata[0]) Def.Strata = FWowFrameXmlParser::ParseStrata(UTF8_TO_TCHAR(Strata));
@@ -863,6 +883,7 @@ static FWowFrameDef ParseFrameNode_Pugi(const pugi::xml_node& Node)
 						T.File = UTF8_TO_TCHAR(Tex.attribute("file").as_string());
 						T.bSetAllPoints = Tex.attribute("setAllPoints").as_bool(false);
 						T.bHidden = Tex.attribute("hidden").as_bool(false);
+						T.bAdditive = FString(UTF8_TO_TCHAR(Tex.attribute("alphaMode").as_string())).Equals(TEXT("ADD"), ESearchCase::IgnoreCase);
 
 						// Size
 						pugi::xml_node TexSize = Tex.child("Size");
@@ -932,7 +953,7 @@ static FWowFrameDef ParseFrameNode_Pugi(const pugi::xml_node& Node)
 							T.Bottom = TexCoords.attribute("bottom").as_float(1.0f);
 						}
 
-						// Color
+						// Color (or <Gradient><MinColor/><MaxColor/></Gradient> midpoint tint, e.g. TrinketMenu_OptFrame)
 						pugi::xml_node TexColor = Tex.child("Color");
 						if (TexColor)
 						{
@@ -941,6 +962,24 @@ static FWowFrameDef ParseFrameNode_Pugi(const pugi::xml_node& Node)
 								TexColor.attribute("g").as_float(1.0f),
 								TexColor.attribute("b").as_float(1.0f),
 								TexColor.attribute("a").as_float(1.0f));
+						}
+						else if (pugi::xml_node TexGrad = Tex.child("Gradient"))
+						{
+							pugi::xml_node MinC = TexGrad.child("MinColor");
+							pugi::xml_node MaxC = TexGrad.child("MaxColor");
+							if (MinC || MaxC)
+							{
+								const auto ReadCol = [](const pugi::xml_node& N) -> FLinearColor {
+									return FLinearColor(
+										N.attribute("r").as_float(1.0f),
+										N.attribute("g").as_float(1.0f),
+										N.attribute("b").as_float(1.0f),
+										N.attribute("a").as_float(1.0f));
+								};
+								const FLinearColor C0 = MinC ? ReadCol(MinC) : ReadCol(MaxC);
+								const FLinearColor C1 = MaxC ? ReadCol(MaxC) : C0;
+								T.VertexColor = (C0 + C1) * 0.5f;
+							}
 						}
 
 						L.Textures.Add(T);
@@ -1030,6 +1069,10 @@ static FWowFrameDef ParseFrameNode_Pugi(const pugi::xml_node& Node)
 								Color.attribute("b").as_float(1.0f),
 								Color.attribute("a").as_float(1.0f));
 							FS.bHasColor = true;
+						}
+						if (Tex.attribute("hidden").as_bool(false))
+						{
+							FS.FontFlags += TEXT("|HIDDEN");
 						}
 						L.FontStrings.Add(FS);
 					}
@@ -1263,6 +1306,7 @@ static FWowFrameDef ParseFrameNode(const FXmlNode* Node)
 
 	Def.bClampedToScreen = Node->GetAttribute(TEXT("clampedToScreen")).Equals(TEXT("true"), ESearchCase::IgnoreCase);
 	Def.ButtonText = Node->GetAttribute(TEXT("text")); // <Button text="CLOSE">, as in the pugi parser
+	if (Def.ButtonText.IsEmpty()) Def.ButtonText = Node->GetAttribute(TEXT("Text"));
 
 	FString StrataStr = Node->GetAttribute(TEXT("frameStrata"));
 	if (!StrataStr.IsEmpty()) Def.Strata = FWowFrameXmlParser::ParseStrata(StrataStr);
@@ -1499,6 +1543,18 @@ TArray<FWowXmlDirective> FWowFrameXmlParser::ParseXml(const TArray<uint8>& Data,
 				Dir.Type = FWowXmlDirective::EType::Script;
 				Dir.FilePath = File;
 				Directives.Add(Dir);
+			}
+			else
+			{
+				// Inline <Script>...</Script> (e.g. Decursive's Dcr_DIAG.xml file-load markers).
+				FString InlineCode = UTF8_TO_TCHAR(Child.child_value());
+				if (!InlineCode.TrimStartAndEnd().IsEmpty())
+				{
+					FWowXmlDirective Dir;
+					Dir.Type = FWowXmlDirective::EType::Script;
+					Dir.FilePath = TEXT("@inline:") + InlineCode;
+					Directives.Add(Dir);
+				}
 			}
 		}
 		else if (TagName == TEXT("Include"))

@@ -135,7 +135,15 @@ bool ProcessXmlDirectivesRecursive(
 		switch (Dir.Type)
 		{
 		case FWowXmlDirective::EType::Script:
-			if (!Dir.FilePath.IsEmpty())
+			if (Dir.FilePath.StartsWith(TEXT("@inline:")))
+			{
+				const FString InlineCode = Dir.FilePath.Mid(8);
+				FTCHARToUTF8 Utf8(*InlineCode);
+				TArray<uint8> ScriptData;
+				ScriptData.Append(reinterpret_cast<const uint8*>(Utf8.Get()), Utf8.Length());
+				LuaVM->ExecuteAddonBuffer(ScriptData, NormalizedXmlPath, AddonName);
+			}
+			else if (!Dir.FilePath.IsEmpty())
 			{
 				const FString ScriptPath = ResolveWowPath(BaseDirectory, Dir.FilePath);
 				TArray<uint8> ScriptData;
@@ -713,6 +721,11 @@ bool LoadAddonInternal(
 	// Load saved variables before addon code runs
 	FWowSavedVariables::LoadForAddon(LuaVM->GetState(), AddonName, Toc);
 	FWowSavedVariables::RegisterAddon(AddonName, Toc);
+
+	// In real WoW 3.3.5a, IsAddOnLoaded(name) already returns loaded=1 while the addon's
+	// files are executing; AceAddon-2.0 scans IsAddOnLoaded(i) during addon:init() to build
+	// possibleNames (without this, Grid and oRA2 never run OnInitialize on ADDON_LOADED).
+	WowLuaApi::MarkAddonLoaded(AddonName);
 
 	FString BasePath = FString::Printf(TEXT("Interface\\AddOns\\%s\\"), *AddonName);
 	TSet<FString> VisitedXmlFiles;

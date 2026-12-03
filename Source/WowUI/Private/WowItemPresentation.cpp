@@ -567,26 +567,37 @@ public:
     {
         Connection=InConnection;UI=InUI;Entry=InEntry;DisplayId=Display;
         Brush=MakeShared<FWowRetainedSlateBrush>();Brush->DrawAs=ESlateBrushDrawType::Image;Brush->ImageSize=FVector2D(40);
+        // Warm parchment-matched translucent item plaque (avoid solid black rectangle over quest parchment).
         ChildSlot[SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
-            .BorderBackgroundColor(WowColor::FromWow(.045f, .035f, .025f, 1)).Padding(6)
-            .ToolTip(FWowItemPresentation::Tooltip(InConnection,Entry))
-            [SNew(SHorizontalBox)
-                +SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-                [SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).Padding(1)
-                    .BorderBackgroundColor_Lambda([this](){return FWowItemPresentation::QualityColor(Connection.Get(),Entry);})
-                    [SNew(SBox).WidthOverride(40).HeightOverride(40)[SNew(SImage).Image(Brush.Get())]]]
-                +SHorizontalBox::Slot().FillWidth(1).Padding(8,0).VAlign(VAlign_Center)
-                [SNew(SVerticalBox)
-                    +SVerticalBox::Slot().AutoHeight()
-                    [SNew(STextBlock).AutoWrapText(true).Font(FCoreStyle::GetDefaultFontStyle("Bold",12))
-                        .ColorAndOpacity_Lambda([this](){return FWowItemPresentation::QualityColor(Connection.Get(),Entry);})
-                        .Text_Lambda([this,Count](){return FText::FromString(FWowItemPresentation::Name(Connection.Get(),Entry)
-                            +(Count>1?FString::Printf(TEXT(" (x%u)"),Count):FString()));})]
-                    +SVerticalBox::Slot().AutoHeight().Padding(0,3,0,0)
-                    [SNew(STextBlock).AutoWrapText(true).Font(FCoreStyle::GetDefaultFontStyle("Regular",10))
-                        .ColorAndOpacity(WowColor::FromWow(.85f, .80f, .66f))
-                        .Text_Lambda([this](){const auto* Item=FWowItemPresentation::Info(Connection.Get(),Entry);
-                            return FText::FromString(Item?FWowItemPresentation::TypeLabel(*Item):TEXT("Loading details..."));})]]]];
+            .BorderBackgroundColor(WowColor::FromWow(0.28f, 0.21f, 0.12f, 0.32f)).Padding(1)
+            [SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
+                .BorderBackgroundColor(WowColor::FromWow(0.24f, 0.17f, 0.09f, 0.22f)).Padding(5)
+                .ToolTip(FWowItemPresentation::Tooltip(InConnection,Entry))
+                [SNew(SHorizontalBox)
+                    +SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+                    [SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).Padding(1)
+                        .BorderBackgroundColor_Lambda([this](){return FWowItemPresentation::QualityColor(Connection.Get(),Entry);})
+                        [SNew(SBox).WidthOverride(40).HeightOverride(40)[SNew(SImage).Image(Brush.Get())]]]
+                    +SHorizontalBox::Slot().FillWidth(1).Padding(8,0).VAlign(VAlign_Center)
+                    [SNew(SVerticalBox)
+                        +SVerticalBox::Slot().AutoHeight()
+                        [SNew(STextBlock).AutoWrapText(true).Font(FCoreStyle::GetDefaultFontStyle("Bold",12))
+                            .ShadowOffset(FVector2D(1,1)).ShadowColorAndOpacity(FLinearColor(0,0,0,0.85f))
+                            .ColorAndOpacity_Lambda([this](){
+                                const auto* Item=FWowItemPresentation::Info(Connection.Get(),Entry);
+                                // On warm parchment, common/white item names stay readable crisp dark-ink or shadowed ivory.
+                                return (!Item || Item->Quality <= 1)
+                                    ? WowColor::FromWow(0.98f, 0.96f, 0.90f)
+                                    : FWowItemPresentation::QualityColor(Connection.Get(),Entry);
+                            })
+                            .Text_Lambda([this,Count](){return FText::FromString(FWowItemPresentation::Name(Connection.Get(),Entry)
+                                +(Count>1?FString::Printf(TEXT(" (x%u)"),Count):FString()));})]
+                        +SVerticalBox::Slot().AutoHeight().Padding(0,3,0,0)
+                        [SNew(STextBlock).AutoWrapText(true).Font(FCoreStyle::GetDefaultFontStyle("Regular",10))
+                            .ShadowOffset(FVector2D(1,1)).ShadowColorAndOpacity(FLinearColor(0,0,0,0.65f))
+                            .ColorAndOpacity(WowColor::FromWow(0.95f, 0.88f, 0.72f))
+                            .Text_Lambda([this](){const auto* Item=FWowItemPresentation::Info(Connection.Get(),Entry);
+                                return FText::FromString(Item?FWowItemPresentation::TypeLabel(*Item):TEXT("載入中..."));})]]]]];
         UpdateIcon();
     }
     void Tick(const FGeometry& G,double T,float D) override
@@ -614,15 +625,15 @@ FLinearColor FWowItemPresentation::QualityColor(UWowConnectionManager* Connectio
 }
 FString FWowItemPresentation::TypeLabel(const FWowItemTemplateInfo& Item)
 {
-    static const TCHAR* Armor[]={TEXT("Miscellaneous"),TEXT("Cloth"),TEXT("Leather"),TEXT("Mail"),TEXT("Plate"),TEXT("Cosmetic"),TEXT("Shield"),TEXT("Libram"),TEXT("Idol"),TEXT("Totem"),TEXT("Sigil")};
-    static const TCHAR* Weapons[]={TEXT("Axe"),TEXT("Two-Handed Axe"),TEXT("Bow"),TEXT("Gun"),TEXT("Mace"),TEXT("Two-Handed Mace"),TEXT("Polearm"),TEXT("Sword"),TEXT("Two-Handed Sword"),TEXT("Weapon"),TEXT("Staff"),TEXT("Weapon"),TEXT("Weapon"),TEXT("Fist Weapon"),TEXT("Miscellaneous"),TEXT("Dagger"),TEXT("Thrown"),TEXT("Weapon"),TEXT("Crossbow"),TEXT("Wand"),TEXT("Fishing Pole")};
-    static const TCHAR* Slots[]={TEXT(""),TEXT("Head"),TEXT("Neck"),TEXT("Shoulder"),TEXT("Shirt"),TEXT("Chest"),TEXT("Waist"),TEXT("Legs"),TEXT("Feet"),TEXT("Wrist"),TEXT("Hands"),TEXT("Finger"),TEXT("Trinket"),TEXT("One-Hand"),TEXT("Off Hand"),TEXT("Ranged"),TEXT("Back"),TEXT("Two-Hand"),TEXT("Bag"),TEXT("Tabard"),TEXT("Chest"),TEXT("Main Hand"),TEXT("Off Hand"),TEXT("Held In Off-hand"),TEXT("Ammo"),TEXT("Thrown"),TEXT("Ranged"),TEXT(""),TEXT("Relic")};
+    static const TCHAR* Armor[]={TEXT("雜項"),TEXT("布甲"),TEXT("皮甲"),TEXT("鎖甲"),TEXT("鎧甲"),TEXT("裝飾品"),TEXT("盾牌"),TEXT("聖契"),TEXT("神像"),TEXT("圖騰"),TEXT("魔印")};
+    static const TCHAR* Weapons[]={TEXT("單手斧"),TEXT("雙手斧"),TEXT("弓"),TEXT("槍械"),TEXT("單手錘"),TEXT("雙手錘"),TEXT("長柄武器"),TEXT("單手劍"),TEXT("雙手劍"),TEXT("武器"),TEXT("法杖"),TEXT("武器"),TEXT("武器"),TEXT("拳套"),TEXT("雜項"),TEXT("匕首"),TEXT("投擲武器"),TEXT("武器"),TEXT("弩"),TEXT("魔杖"),TEXT("魚竿")};
+    static const TCHAR* Slots[]={TEXT(""),TEXT("頭部"),TEXT("頸部"),TEXT("肩部"),TEXT("襯衣"),TEXT("胸部"),TEXT("腰部"),TEXT("腿部"),TEXT("腳部"),TEXT("手腕"),TEXT("手部"),TEXT("手指"),TEXT("飾品"),TEXT("單手"),TEXT("副手"),TEXT("遠程"),TEXT("背部"),TEXT("雙手"),TEXT("容器"),TEXT("外袍"),TEXT("胸部"),TEXT("主手"),TEXT("副手"),TEXT("副手物品"),TEXT("彈藥"),TEXT("投擲"),TEXT("遠程"),TEXT(""),TEXT("聖物")};
     FString Type;
     if(Item.Class==4&&Item.SubClass<UE_ARRAY_COUNT(Armor))Type=Armor[Item.SubClass];
     else if(Item.Class==2&&Item.SubClass<UE_ARRAY_COUNT(Weapons))Type=Weapons[Item.SubClass];
-    else if(Item.Class==0)Type=TEXT("Consumable");
-    else if(Item.Class==7)Type=TEXT("Trade Goods");
-    else if(Item.Class==12)Type=TEXT("Quest Item");
+    else if(Item.Class==0)Type=TEXT("消耗品");
+    else if(Item.Class==7)Type=TEXT("商品");
+    else if(Item.Class==12)Type=FWowLocalizedStrings::Get().Global(TEXT("ITEM_BIND_QUEST"), TEXT("任務物品"));
     const FString Slot=Item.InventoryType<UE_ARRAY_COUNT(Slots)?Slots[Item.InventoryType]:TEXT("");
     return Slot.IsEmpty()?Type:Type.IsEmpty()?Slot:Slot+TEXT("  -  ")+Type;
 }
